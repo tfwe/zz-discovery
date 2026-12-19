@@ -5,12 +5,18 @@ use serde::{Deserialize, Serialize};
 use crate::cube::{
     corner_fwd_tables, edge_fwd_tables, Cube5c5e, Move, EO_STATE_COUNT, FULL_SPACE_SIZE,
 };
+use crate::cube3x3::Cube3x3;
 use crate::enumerator::enumerate_spec;
+use crate::solver3x3::solve_step_3x3;
 use crate::spec::{CompiledSpec, IntermediateStateSpec};
 
+#[cfg_attr(not(test), allow(dead_code))]
 const BACKWARD_MAX_DEPTH: usize = 6;
+#[cfg_attr(not(test), allow(dead_code))]
 const BACKWARD_MAX_STATES_SMALL_TARGETS: usize = 260_000;
+#[cfg_attr(not(test), allow(dead_code))]
 const BACKWARD_MAX_STATES_LARGE_TARGETS: usize = 150_000;
+#[allow(dead_code)]
 const STAGE1_NODE_CAP: usize = 80_000;
 const MAX_MACRO_DEPTH: usize = 12;
 
@@ -70,8 +76,8 @@ impl Default for SolveConfig {
         SolveConfig {
             top_k: 3,
             slack: 1,
-            max_depth: 16,
-            max_nodes: 2_000_000,
+            max_depth: 18,
+            max_nodes: 10_000_000,
         }
     }
 }
@@ -175,6 +181,7 @@ fn simplify_moves(raw: &[Move]) -> Vec<Move> {
 
 /// Fast active-only composition `a * b` assuming F2L-1 slots (`5..8`, `5..12`) are identity.
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn compose_active_5c5e(a: &Cube5c5e, b: &Cube5c5e) -> Cube5c5e {
     let mut cp = [0u8, 1, 2, 3, 4, 5, 6, 7];
     let mut co = [0u8; 8];
@@ -196,6 +203,7 @@ fn compose_active_5c5e(a: &Cube5c5e, b: &Cube5c5e) -> Cube5c5e {
 
 /// Fast mixing hash for packed 100-bit cube states.
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn hash_u128(k: u128) -> usize {
     let mut x = (k as u64) ^ ((k >> 64) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     x ^= x >> 30;
@@ -207,6 +215,7 @@ fn hash_u128(k: u128) -> usize {
 }
 
 /// Flat open-addressing hash map storing exact backward distances for 100-bit packed cube states.
+#[cfg_attr(not(test), allow(dead_code))]
 struct CompactDistMap {
     keys: Vec<u128>,
     dists: Vec<u8>,
@@ -214,6 +223,7 @@ struct CompactDistMap {
     len: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl CompactDistMap {
     fn with_max_entries(max_entries: usize) -> Self {
         let cap = (max_entries.saturating_mul(2)).max(64).next_power_of_two();
@@ -272,11 +282,13 @@ impl CompactDistMap {
 
 /// Bounded complete-layer backward BFS table from the target state set.
 /// Every state within distance `<= back_depth` is guaranteed to be present with its exact optimal distance.
+#[cfg_attr(not(test), allow(dead_code))]
 struct BackwardTable {
     map: CompactDistMap,
     back_depth: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl BackwardTable {
     fn build(
         targets: &[Cube5c5e],
@@ -376,6 +388,7 @@ impl BackwardTable {
 
 /// Partial permutation ranking for `K` distinct slots drawn from `0..N`.
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn partial_perm_rank<const N: usize, const K: usize>(slots: &[u8; K], mults: &[u32; K]) -> u32 {
     let mut used = 0u16;
     let mut rank = 0u32;
@@ -390,6 +403,7 @@ fn partial_perm_rank<const N: usize, const K: usize>(slots: &[u8; K], mults: &[u
 }
 
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn partial_perm_unrank<const N: usize, const K: usize>(mut rank: u32, mults: &[u32; K]) -> [u8; K] {
     let mut used = 0u16;
     let mut out = [0u8; K];
@@ -412,19 +426,28 @@ fn partial_perm_unrank<const N: usize, const K: usize>(mut rank: u32, mults: &[u
     out
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 const C4_MULTS: [u32; 4] = [210, 30, 5, 1]; // 8*7*6*5 = 1,680
+#[cfg_attr(not(test), allow(dead_code))]
 const C4_ORI_SIZE: usize = 1_680 * 81; // 136,080
 
+#[cfg_attr(not(test), allow(dead_code))]
 const C5_MULTS: [u32; 5] = [840, 120, 20, 4, 1]; // 8*7*6*5*4 = 6,720
+#[cfg_attr(not(test), allow(dead_code))]
 const C5_ORI_SIZE: usize = 6_720 * 243; // 1,632,960
 
+#[cfg_attr(not(test), allow(dead_code))]
 const E5_MULTS: [u32; 5] = [7920, 720, 72, 8, 1]; // 12*11*10*9*8 = 95,040
+#[cfg_attr(not(test), allow(dead_code))]
 const E5_SIZE: usize = 95_040;
 
+#[cfg_attr(not(test), allow(dead_code))]
 const E4_MULTS: [u32; 4] = [990, 90, 9, 1]; // 12*11*10*9 = 11,880
+#[cfg_attr(not(test), allow(dead_code))]
 const E4_EO_SIZE: usize = 11_880 * 16; // 190,080
 
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn corner_positions_oris(s: &Cube5c5e) -> ([u8; 8], [u8; 8]) {
     let mut pos = [0u8; 8];
     let mut ori = [0u8; 8];
@@ -437,6 +460,7 @@ fn corner_positions_oris(s: &Cube5c5e) -> ([u8; 8], [u8; 8]) {
 }
 
 #[inline]
+#[cfg_attr(not(test), allow(dead_code))]
 fn edge_positions_oris(s: &Cube5c5e) -> ([u8; 12], [u8; 12]) {
     let mut pos = [0u8; 12];
     let mut ori = [0u8; 12];
@@ -448,11 +472,13 @@ fn edge_positions_oris(s: &Cube5c5e) -> ([u8; 12], [u8; 12]) {
     (pos, ori)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct Corner4Table {
     pieces: [usize; 4],
     dist: Vec<u8>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Corner4Table {
     fn build(pieces: [usize; 4], targets: &[Cube5c5e], moves: &[Move]) -> Self {
         let (fwd_slot, fwd_delta) = corner_fwd_tables();
@@ -542,11 +568,13 @@ impl Corner4Table {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct Corner5Table {
     pieces: [usize; 5],
     dist: Vec<u8>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Corner5Table {
     fn build(pieces: [usize; 5], targets: &[Cube5c5e], moves: &[Move]) -> Self {
         let (fwd_slot, fwd_delta) = corner_fwd_tables();
@@ -647,11 +675,13 @@ impl Corner5Table {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct Edge5PermTable {
     pieces: [usize; 5],
     dist: Vec<u8>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Edge5PermTable {
     fn build(pieces: [usize; 5], targets: &[Cube5c5e], moves: &[Move]) -> Self {
         let (fwd_slot, _) = edge_fwd_tables();
@@ -714,11 +744,13 @@ impl Edge5PermTable {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct Edge4EoTable {
     pieces: [usize; 4],
     dist: Vec<u8>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Edge4EoTable {
     fn build(pieces: [usize; 4], targets: &[Cube5c5e], moves: &[Move]) -> Self {
         let (fwd_slot, fwd_delta) = edge_fwd_tables();
@@ -827,12 +859,14 @@ enum StepPdb {
     },
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct StepSolver {
     moves: Vec<Move>,
     backward: BackwardTable,
     pdb: StepPdb,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl StepSolver {
     #[cfg(test)]
     fn build(targets: &[Cube5c5e], moves: Vec<Move>) -> Self {
@@ -1507,6 +1541,21 @@ impl MacroBfsTable {
     }
 }
 
+fn has_full_rud(moves: &[Move]) -> bool {
+    let mut has_u = false;
+    let mut has_d = false;
+    let mut has_r = false;
+    for m in moves {
+        match m.face_index() {
+            0 => has_u = true,
+            1 => has_d = true,
+            2 => has_r = true,
+            _ => {}
+        }
+    }
+    has_u && has_d && has_r
+}
+
 pub fn solve_spec(
     spec: &IntermediateStateSpec,
     hard_alg_budget: usize,
@@ -1529,8 +1578,6 @@ pub fn solve_spec(
     let compiled: CompiledSpec = spec.compile()?;
     let step1_moves = parse_generators(&spec.step1_gens)?;
     let step2_moves = parse_generators(&spec.step2_gens)?;
-    let stage1_cap = cfg.max_nodes.min(STAGE1_NODE_CAP);
-
     let limit1 = max_cases_per_step
         .unwrap_or(enum_res.step1_cases.len())
         .min(enum_res.step1_cases.len());
@@ -1546,29 +1593,54 @@ pub fn solve_spec(
                 s1_targets.push(Cube5c5e::unrank_eo(idx as u32));
             }
         }
-        let query_keys: Vec<u128> = enum_res.step1_cases[..limit1]
-            .iter()
-            .map(|c| c.state.pack_u128())
-            .collect();
-        let s1_solver = StepSolver::build_with_queries(
-            &s1_targets,
-            step1_moves.clone(),
-            &query_keys,
-            cfg.slack,
-        );
         let is_s1_target = |s: &Cube5c5e| s.is_eo_f2l_minus_1() && compiled.matches(s);
+        let cases1 = &enum_res.step1_cases[..limit1];
+        let mut solved_algs = solve_step_3x3(cases1, &s1_targets, &step1_moves, cfg);
 
         let mut unsolved_idx: Vec<usize> = Vec::new();
-        for (i, case) in enum_res.step1_cases[..limit1].iter().enumerate() {
-            let algs = s1_solver.solve_case_with_node_cap(
-                case.state,
-                cfg,
-                &is_s1_target,
-                stage1_cap,
-            );
+        for (i, algs) in solved_algs.iter().enumerate() {
             if algs.is_empty() && cfg.top_k > 0 {
                 unsolved_idx.push(i);
             }
+        }
+
+        if !unsolved_idx.is_empty() && has_full_rud(&step1_moves) && step1_moves.len() > 9 {
+            let rud_moves = parse_generators(&["R".into(), "U".into(), "D".into()])?;
+            let rud_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases1[i].clone()).collect();
+            let rud_algs = solve_step_3x3(&rud_cases, &s1_targets, &rud_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rud_algs[k].is_empty() {
+                    solved_algs[i] = rud_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty() {
+            let unsolved_states: Vec<Cube5c5e> = unsolved_idx
+                .iter()
+                .map(|&i| cases1[i].state)
+                .collect();
+            let macro_bfs = MacroBfsTable::build(&s1_targets, &step1_moves, &unsolved_states);
+            for &i in &unsolved_idx {
+                let state = cases1[i].state;
+                let fallback = macro_bfs.extract_macro_algs(state, cfg, &is_s1_target);
+                solved_algs[i] = fallback
+                    .into_iter()
+                    .filter(|alg| {
+                        Cube3x3::from_5c5e(state)
+                            .apply_alg(alg)
+                            .ok()
+                            .and_then(|c| c.to_5c5e())
+                            .map(|c5| is_s1_target(&c5))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+            }
+        }
+
+        for (case, algs) in cases1.iter().zip(solved_algs.into_iter()) {
             step1_solved.push(SolvedCase {
                 cp: case.state.active_cp(),
                 co: case.state.active_co(),
@@ -1577,18 +1649,6 @@ pub fn solve_spec(
                 multiplicity: case.multiplicity,
                 algs,
             });
-        }
-
-        if !unsolved_idx.is_empty() {
-            let unsolved_states: Vec<Cube5c5e> = unsolved_idx
-                .iter()
-                .map(|&i| enum_res.step1_cases[i].state)
-                .collect();
-            let macro_bfs = MacroBfsTable::build(&s1_targets, &step1_moves, &unsolved_states);
-            for &i in &unsolved_idx {
-                let state = enum_res.step1_cases[i].state;
-                step1_solved[i].algs = macro_bfs.extract_macro_algs(state, cfg, &is_s1_target);
-            }
         }
     }
 
@@ -1606,30 +1666,55 @@ pub fn solve_spec(
                 }
             }
         }
-        let query_keys: Vec<u128> = enum_res.step2_cases[..limit2]
-            .iter()
-            .map(|c| c.state.pack_u128())
-            .collect();
-        let s2_solver = StepSolver::build_with_queries(
-            &s2_targets,
-            step2_moves.clone(),
-            &query_keys,
-            cfg.slack,
-        );
         let target_set: HashSet<Cube5c5e> = s2_targets.iter().copied().collect();
         let is_s2_target = |s: &Cube5c5e| target_set.contains(s);
+        let cases2 = &enum_res.step2_cases[..limit2];
+        let mut solved_algs = solve_step_3x3(cases2, &s2_targets, &step2_moves, cfg);
 
         let mut unsolved_idx: Vec<usize> = Vec::new();
-        for (i, case) in enum_res.step2_cases[..limit2].iter().enumerate() {
-            let algs = s2_solver.solve_case_with_node_cap(
-                case.state,
-                cfg,
-                &is_s2_target,
-                stage1_cap,
-            );
+        for (i, algs) in solved_algs.iter().enumerate() {
             if algs.is_empty() && cfg.top_k > 0 {
                 unsolved_idx.push(i);
             }
+        }
+
+        if !unsolved_idx.is_empty() && has_full_rud(&step2_moves) && step2_moves.len() > 9 {
+            let rud_moves = parse_generators(&["R".into(), "U".into(), "D".into()])?;
+            let rud_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases2[i].clone()).collect();
+            let rud_algs = solve_step_3x3(&rud_cases, &s2_targets, &rud_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rud_algs[k].is_empty() {
+                    solved_algs[i] = rud_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty() {
+            let unsolved_states: Vec<Cube5c5e> = unsolved_idx
+                .iter()
+                .map(|&i| cases2[i].state)
+                .collect();
+            let macro_bfs = MacroBfsTable::build(&s2_targets, &step2_moves, &unsolved_states);
+            for &i in &unsolved_idx {
+                let state = cases2[i].state;
+                let fallback = macro_bfs.extract_macro_algs(state, cfg, &is_s2_target);
+                solved_algs[i] = fallback
+                    .into_iter()
+                    .filter(|alg| {
+                        Cube3x3::from_5c5e(state)
+                            .apply_alg(alg)
+                            .ok()
+                            .and_then(|c| c.to_5c5e())
+                            .map(|c5| is_s2_target(&c5))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+            }
+        }
+
+        for (case, algs) in cases2.iter().zip(solved_algs.into_iter()) {
             step2_solved.push(SolvedCase {
                 cp: case.state.active_cp(),
                 co: case.state.active_co(),
@@ -1638,18 +1723,6 @@ pub fn solve_spec(
                 multiplicity: case.multiplicity,
                 algs,
             });
-        }
-
-        if !unsolved_idx.is_empty() {
-            let unsolved_states: Vec<Cube5c5e> = unsolved_idx
-                .iter()
-                .map(|&i| enum_res.step2_cases[i].state)
-                .collect();
-            let macro_bfs = MacroBfsTable::build(&s2_targets, &step2_moves, &unsolved_states);
-            for &i in &unsolved_idx {
-                let state = enum_res.step2_cases[i].state;
-                step2_solved[i].algs = macro_bfs.extract_macro_algs(state, cfg, &is_s2_target);
-            }
         }
     }
 
@@ -1709,6 +1782,8 @@ mod tests {
             step2_gens: g,
             allowed_pre_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
             allowed_post_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
+            corner_co_multiset: None,
+            dfr_virtual_twist: 0,
         }
     }
 

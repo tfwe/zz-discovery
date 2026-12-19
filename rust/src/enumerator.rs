@@ -139,39 +139,57 @@ pub fn enumerate_spec(
         let m0 = Cube5c5e::unrank_eo(s_mid_indices[0]);
         let m0_inv = m0.inverse();
         let mut stab = Vec::new();
-        for &m_idx in &s_mid_indices {
-            let g = Cube5c5e::unrank_eo(m_idx).compose(&m0_inv);
-            let mut ok = true;
-            for p in 0..5 {
-                let q = g.cp[p] as usize;
-                let delta = g.co[p] as usize;
-                let mask = occ_c[p];
-                let mut shifted = 0u16;
-                for b in 0..15 {
-                    if (mask & (1u16 << b)) != 0 {
-                        let slot = b / 3;
-                        let o = b % 3;
-                        let new_o = (o + delta) % 3;
-                        shifted |= 1u16 << (slot * 3 + new_o);
+        let has_coupled_co =
+            spec.corner_co_multiset.is_some() || spec.dfr_virtual_twist != 0;
+        if has_coupled_co {
+            let s_mid_states: Vec<Cube5c5e> = s_mid_indices
+                .iter()
+                .map(|&idx| Cube5c5e::unrank_eo(idx))
+                .collect();
+            for m in &s_mid_states {
+                let g = m.compose(&m0_inv);
+                let ok = s_mid_states
+                    .iter()
+                    .all(|x| s_mid_mask[g.compose(x).rank_eo() as usize]);
+                if ok {
+                    stab.push(g);
+                }
+            }
+        } else {
+            for &m_idx in &s_mid_indices {
+                let g = Cube5c5e::unrank_eo(m_idx).compose(&m0_inv);
+                let mut ok = true;
+                for p in 0..5 {
+                    let q = g.cp[p] as usize;
+                    let delta = g.co[p] as usize;
+                    let mask = occ_c[p];
+                    let mut shifted = 0u16;
+                    for b in 0..15 {
+                        if (mask & (1u16 << b)) != 0 {
+                            let slot = b / 3;
+                            let o = b % 3;
+                            let new_o = (o + delta) % 3;
+                            shifted |= 1u16 << (slot * 3 + new_o);
+                        }
+                    }
+                    if (shifted & !compiled.corner_allowed[q]) != 0 {
+                        ok = false;
+                        break;
                     }
                 }
-                if (shifted & !compiled.corner_allowed[q]) != 0 {
-                    ok = false;
-                    break;
+                if !ok {
+                    continue;
                 }
-            }
-            if !ok {
-                continue;
-            }
-            for p in 0..5 {
-                let q = g.ep[p] as usize;
-                if (occ_e[p] & !edge_eo0_allowed[q]) != 0 {
-                    ok = false;
-                    break;
+                for p in 0..5 {
+                    let q = g.ep[p] as usize;
+                    if (occ_e[p] & !edge_eo0_allowed[q]) != 0 {
+                        ok = false;
+                        break;
+                    }
                 }
-            }
-            if ok {
-                stab.push(g);
+                if ok {
+                    stab.push(g);
+                }
             }
         }
         if stab.is_empty() {
@@ -291,6 +309,8 @@ mod tests {
             step2_gens: vec!["R".into(), "U".into(), "D".into()],
             allowed_pre_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
             allowed_post_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
+            corner_co_multiset: None,
+            dfr_virtual_twist: 0,
         }
     }
 
@@ -336,5 +356,74 @@ mod tests {
 
         let pruned = enumerate_spec(&spec, 50).unwrap();
         assert!(pruned.pruned);
+    }
+
+    #[test]
+    fn enumerates_seed_wv_pll_exact_21_plls() {
+        let spec = make_spec("wv_pll", "any", "any", "solved", vec![]);
+        let res = enumerate_spec(&spec, 600).unwrap();
+        assert_eq!(res.step2_case_count, 21);
+        assert_eq!(res.step1_case_count, 509);
+        assert_eq!(res.total_cases, 530);
+        assert!((res.step2_skip_rate - (4.0 / 288.0)).abs() < 1e-12);
+        assert!(!res.pruned);
+    }
+
+    #[test]
+    fn enumerates_vanilla_zz_ct_exact_104_plus_93() {
+        let spec = make_spec("vanilla_zz_ct", "any", "any", "any", vec![]);
+        let res = enumerate_spec(&spec, 220).unwrap();
+        assert_eq!(res.step1_case_count, 104);
+        assert_eq!(res.step2_case_count, 93);
+        assert_eq!(res.total_cases, 197);
+        assert!(!res.pruned);
+    }
+
+    #[test]
+    fn enumerates_trangium_twisted_zz_ct_exact_104_plus_93() {
+        let mut spec = make_spec("twisted_zz_ct", "any", "any", "any", vec![]);
+        spec.dfr_virtual_twist = 2;
+        let res = enumerate_spec(&spec, 220).unwrap();
+        assert_eq!(res.step1_case_count, 104);
+        assert_eq!(res.step2_case_count, 93);
+        assert_eq!(res.total_cases, 197);
+        assert!((res.step2_skip_rate - (4.0 / 1440.0)).abs() < 1e-12);
+        assert!(!res.pruned);
+
+        let mut pll_count = 0usize;
+        let mut ttll_count = 0usize;
+        for c in &res.step2_cases {
+            let s = c.state;
+            if s.cp[4] == 4 {
+                assert_eq!(s.active_co(), [0, 0, 0, 0, 0]);
+                pll_count += 1;
+            } else {
+                assert_eq!(s.co[4], 2);
+                let mut u_co = [s.co[0], s.co[1], s.co[2], s.co[3]];
+                u_co.sort_unstable();
+                assert_eq!(u_co, [0, 0, 0, 1]);
+                ttll_count += 1;
+            }
+        }
+        assert_eq!(pll_count, 21);
+        assert_eq!(ttll_count, 72);
+    }
+
+    #[test]
+    fn enumerates_corner_co_multiset_auf_invariant() {
+        let mut spec = make_spec("co_multiset", "any", "any", "any", vec![]);
+        spec.pieces.get_mut("DFR").unwrap().orient_offset = 2;
+        spec.corner_co_multiset = Some([0, 0, 0, 1]);
+        let res = enumerate_spec(&spec, 600).unwrap();
+        assert_eq!(res.step2_case_count, 360);
+        for (idx, &in_mid) in res.s_mid_mask.iter().enumerate() {
+            if in_mid {
+                let s = Cube5c5e::unrank_eo(idx as u32);
+                assert_eq!(s.co[4], 2);
+                let mut u_co = [s.co[0], s.co[1], s.co[2], s.co[3]];
+                u_co.sort_unstable();
+                assert_eq!(u_co, [0, 0, 0, 1]);
+            }
+        }
     }
 }

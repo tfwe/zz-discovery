@@ -64,8 +64,10 @@ def _structural_hash(
     step2_gens: tuple[str, ...],
     allowed_pre_adjust: tuple[str, ...],
     allowed_post_adjust: tuple[str, ...],
+    corner_co_multiset: tuple[int, ...] | None = None,
+    dfr_virtual_twist: int = 0,
 ) -> str:
-    payload = {
+    payload: dict[str, Any] = {
         "pieces": {k: v.to_dict() for k, v in pieces.items()},
         "piece_separation": [list(g) for g in piece_separation],
         "step1_gens": list(step1_gens),
@@ -73,6 +75,10 @@ def _structural_hash(
         "allowed_pre_adjust": list(allowed_pre_adjust),
         "allowed_post_adjust": list(allowed_post_adjust),
     }
+    if corner_co_multiset is not None:
+        payload["corner_co_multiset"] = list(corner_co_multiset)
+    if dfr_virtual_twist != 0:
+        payload["dfr_virtual_twist"] = dfr_virtual_twist
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:8]
 
@@ -86,6 +92,8 @@ def _finalize_spec(
     step2_gens: tuple[str, ...],
     allowed_pre_adjust: tuple[str, ...],
     allowed_post_adjust: tuple[str, ...],
+    corner_co_multiset: tuple[int, ...] | None = None,
+    dfr_virtual_twist: int = 0,
 ) -> IntermediateStateSpec:
     short_hash = _structural_hash(
         pieces,
@@ -94,6 +102,8 @@ def _finalize_spec(
         step2_gens,
         allowed_pre_adjust,
         allowed_post_adjust,
+        corner_co_multiset=corner_co_multiset,
+        dfr_virtual_twist=dfr_virtual_twist,
     )
     name = f"cand_g{generation}_{op_name}_{short_hash}"
     spec = IntermediateStateSpec(
@@ -104,6 +114,8 @@ def _finalize_spec(
         step2_gens=step2_gens,
         allowed_pre_adjust=allowed_pre_adjust,
         allowed_post_adjust=allowed_post_adjust,
+        corner_co_multiset=corner_co_multiset,
+        dfr_virtual_twist=dfr_virtual_twist,
     )
     return IntermediateStateSpec.from_dict(spec.to_dict())
 
@@ -141,43 +153,91 @@ class EvolutionaryMutator:
         step2_gens = parent.step2_gens
         allowed_pre_adjust = parent.allowed_pre_adjust
         allowed_post_adjust = parent.allowed_post_adjust
+        corner_co_multiset = parent.corner_co_multiset
+        dfr_virtual_twist = parent.dfr_virtual_twist
 
         if chosen == "twist_corner_offset":
-            target = self.rng.choices(
-                ACTIVE_CORNERS,
-                weights=[1, 1, 1, 1, 4],
-                k=1,
-            )[0]
-            delta = self.rng.choice((1, 2))
-            old_target = pieces[target]
-            pieces[target] = PieceSpec(
-                piece=target,
-                perm=old_target.perm,
-                orient_offset=(old_target.orient_offset + delta) % 3,
-                subset=old_target.subset,
-            )
-            comp = (-delta) % 3
-            if target == "DFR" and self.rng.random() < 0.7:
+            mode_roll = self.rng.random()
+            if mode_roll < 0.35:
+                # Virtual DFR twist conjugate (Trangium-style Twisted ZZ-CT).
+                choices = [t for t in (0, 1, 2) if t != dfr_virtual_twist]
+                dfr_virtual_twist = self.rng.choice(choices)
+                corner_co_multiset = None
+                for corner in ACTIVE_CORNERS:
+                    old_c = pieces[corner]
+                    pieces[corner] = PieceSpec(
+                        piece=corner,
+                        perm=old_c.perm,
+                        orient_offset=0,
+                        subset=old_c.subset,
+                    )
+                desc = f"set dfr_virtual_twist -> {dfr_virtual_twist}"
+            elif mode_roll < 0.70:
+                # Coherent DFR orient_offset + AUF-invariant U-layer CO multiset.
+                dfr_offset = self.rng.choice((1, 2))
+                if dfr_offset == 2:
+                    ms_choices = ((0, 0, 0, 1), (1, 1, 1, 1), (0, 0, 2, 2))
+                else:
+                    ms_choices = ((0, 0, 0, 2), (2, 2, 2, 2), (0, 0, 1, 1))
+                corner_co_multiset = self.rng.choice(ms_choices)
+                dfr_virtual_twist = 0
+                old_dfr = pieces["DFR"]
+                pieces["DFR"] = PieceSpec(
+                    piece="DFR",
+                    perm=old_dfr.perm,
+                    orient_offset=dfr_offset,
+                    subset=old_dfr.subset,
+                )
                 for corner in _LL_CORNERS:
                     old_c = pieces[corner]
                     pieces[corner] = PieceSpec(
                         piece=corner,
                         perm=old_c.perm,
-                        orient_offset=(old_c.orient_offset + comp) % 3,
+                        orient_offset=0,
                         subset=old_c.subset,
                     )
-                desc = f"twist DFR +{delta} mod 3, LL corners +{comp} mod 3"
-            else:
-                partners = [c for c in ACTIVE_CORNERS if c != target]
-                partner = self.rng.choice(partners)
-                old_p = pieces[partner]
-                pieces[partner] = PieceSpec(
-                    piece=partner,
-                    perm=old_p.perm,
-                    orient_offset=(old_p.orient_offset + comp) % 3,
-                    subset=old_p.subset,
+                desc = (
+                    f"set DFR orient_offset={dfr_offset}, "
+                    f"corner_co_multiset={corner_co_multiset}"
                 )
-                desc = f"twist {target} +{delta} mod 3, balance {partner} +{comp} mod 3"
+            else:
+                corner_co_multiset = None
+                dfr_virtual_twist = 0
+                target = self.rng.choices(
+                    ACTIVE_CORNERS,
+                    weights=[1, 1, 1, 1, 4],
+                    k=1,
+                )[0]
+                delta = self.rng.choice((1, 2))
+                old_target = pieces[target]
+                pieces[target] = PieceSpec(
+                    piece=target,
+                    perm=old_target.perm,
+                    orient_offset=(old_target.orient_offset + delta) % 3,
+                    subset=old_target.subset,
+                )
+                comp = (-delta) % 3
+                if target == "DFR" and self.rng.random() < 0.7:
+                    for corner in _LL_CORNERS:
+                        old_c = pieces[corner]
+                        pieces[corner] = PieceSpec(
+                            piece=corner,
+                            perm=old_c.perm,
+                            orient_offset=(old_c.orient_offset + comp) % 3,
+                            subset=old_c.subset,
+                        )
+                    desc = f"twist DFR +{delta} mod 3, LL corners +{comp} mod 3"
+                else:
+                    partners = [c for c in ACTIVE_CORNERS if c != target]
+                    partner = self.rng.choice(partners)
+                    old_p = pieces[partner]
+                    pieces[partner] = PieceSpec(
+                        piece=partner,
+                        perm=old_p.perm,
+                        orient_offset=(old_p.orient_offset + comp) % 3,
+                        subset=old_p.subset,
+                    )
+                    desc = f"twist {target} +{delta} mod 3, balance {partner} +{comp} mod 3"
 
         elif chosen == "flip_edge_offset":
             target = self.rng.choices(
@@ -217,10 +277,19 @@ class EvolutionaryMutator:
                 new_subset = tuple(sorted([target, *chosen_others]))
             else:
                 new_subset = ()
+            new_orient_offset = old_target.orient_offset
+            if (
+                target == "DFR"
+                and new_perm != "ignore"
+                and corner_co_multiset is not None
+                and dfr_virtual_twist == 0
+                and (sum(corner_co_multiset) + new_orient_offset) % 3 != 0
+            ):
+                new_orient_offset = (-sum(corner_co_multiset)) % 3
             pieces[target] = PieceSpec(
                 piece=target,
                 perm=new_perm,
-                orient_offset=old_target.orient_offset,
+                orient_offset=new_orient_offset,
                 subset=new_subset,
             )
             desc = f"toggle {target} perm {old_target.perm} -> {new_perm}"
@@ -273,6 +342,8 @@ class EvolutionaryMutator:
             step2_gens,
             allowed_pre_adjust,
             allowed_post_adjust,
+            corner_co_multiset=corner_co_multiset,
+            dfr_virtual_twist=dfr_virtual_twist,
         )
         return MutationResult(spec=spec, op_name=chosen, description=desc)
 
@@ -383,6 +454,8 @@ class LLMBottleneckMutator:
                 candidate.step2_gens,
                 candidate.allowed_pre_adjust,
                 candidate.allowed_post_adjust,
+                corner_co_multiset=candidate.corner_co_multiset,
+                dfr_virtual_twist=candidate.dfr_virtual_twist,
             )
             return MutationResult(
                 spec=finalized,

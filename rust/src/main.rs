@@ -34,11 +34,11 @@ fn default_slack() -> usize {
 }
 
 fn default_max_depth() -> usize {
-    16
+    18
 }
 
 fn default_max_nodes() -> usize {
-    2_000_000
+    10_000_000
 }
 
 #[derive(Deserialize)]
