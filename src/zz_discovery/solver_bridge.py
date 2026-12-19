@@ -166,6 +166,8 @@ class SolverBridge:
         alg_count: int,
         non_zero_offsets: int,
         cfg: EvaluatorConfig,
+        *,
+        cp_through_co: bool = False,
     ) -> StepInput:
         weighted_algs: list[tuple[str, float]] = []
         case_states: list[Cube5c5e] = []
@@ -195,6 +197,7 @@ class SolverBridge:
             alg_count=alg_count,
             non_zero_offsets=non_zero_offsets,
             case_states=tuple(case_states),
+            cp_through_co=cp_through_co,
         )
 
     def evaluate_candidate(
@@ -304,6 +307,13 @@ class SolverBridge:
             )
 
         steps: list[StepInput] = []
+        step1_cp_through_co = bool(
+            spec.u_cp_solved
+            and any(
+                spec.pieces[c].orient_offset is None
+                for c in ("UFR", "UFL", "UBL", "UBR")
+            )
+        )
         if s1_solved_count > 0:
             steps.append(
                 self._build_step(
@@ -312,6 +322,7 @@ class SolverBridge:
                     int(solved["step1_case_count"]),
                     spec.non_zero_orient_offsets(),
                     cfg,
+                    cp_through_co=step1_cp_through_co,
                 )
             )
         if s2_solved_count > 0:
@@ -381,6 +392,13 @@ class SolverBridge:
             return None
 
         steps: list[StepInput] = []
+        step1_cp_through_co = bool(
+            method_spec.intermediate.u_cp_solved
+            and any(
+                method_spec.intermediate.pieces[c].orient_offset is None
+                for c in ("UFR", "UFL", "UBL", "UBR")
+            )
+        )
         if solved["step1_solved"]:
             steps.append(
                 self._build_step(
@@ -389,6 +407,7 @@ class SolverBridge:
                     int(solved["step1_case_count"]),
                     method_spec.intermediate.non_zero_orient_offsets(),
                     cfg,
+                    cp_through_co=step1_cp_through_co,
                 )
             )
         if solved["step2_solved"]:

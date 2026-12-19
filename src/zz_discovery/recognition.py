@@ -216,6 +216,7 @@ class RecognitionWeights:
     w_blind: float = 2.0
     w_kmin: float = 0.15
     w_offset: float = 0.45
+    w_cp_unoriented: float = 0.60
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,7 @@ class RecognitionBreakdown:
     t_offset: float
     total_score: float
     collision_groups: int
+    t_cp: float = 0.0
 
 
 def _compute_k_min(unique_sigs: list[tuple[str, ...]]) -> int:
@@ -283,8 +285,10 @@ def score_recognition(
     case_states: Sequence[Cube5c5e],
     non_zero_offsets: int = 0,
     weights: RecognitionWeights | None = None,
+    *,
+    cp_through_co: bool = False,
 ) -> RecognitionBreakdown:
-    """Score UFR recognition ambiguity, minimum distinguishing stickers, and offset cost."""
+    """Score UFR recognition ambiguity, minimum stickers, offset cost, and CP-through-CO cost."""
     if non_zero_offsets < 0:
         raise ValueError("non_zero_offsets must be >= 0")
 
@@ -304,7 +308,8 @@ def score_recognition(
 
     k_min = _compute_k_min(list(groups.keys()))
     t_offset = w.w_offset * non_zero_offsets
-    total_score = w.w_blind * v_blind + w.w_kmin * k_min + t_offset
+    t_cp = w.w_cp_unoriented if cp_through_co else 0.0
+    total_score = w.w_blind * v_blind + w.w_kmin * k_min + t_offset + t_cp
 
     return RecognitionBreakdown(
         v_blind=v_blind,
@@ -312,4 +317,5 @@ def score_recognition(
         t_offset=t_offset,
         total_score=total_score,
         collision_groups=collision_groups,
+        t_cp=t_cp,
     )

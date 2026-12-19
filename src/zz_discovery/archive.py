@@ -30,6 +30,7 @@ def _evaluation_report_from_dict(data: dict[str, Any]) -> EvaluationReport:
             t_offset=float(item["t_offset"]),
             total_score=float(item["total_score"]),
             collision_groups=int(item["collision_groups"]),
+            t_cp=float(item.get("t_cp", 0.0)),
         )
         for item in rec_items
     )
