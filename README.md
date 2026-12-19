@@ -38,6 +38,42 @@ The calibration suite models 4 baseline families across 5 configurations:
 2. `ZZ-A (Insert + ZBLL)` has strictly lower total cost than `Insert + OCLL + PLL` when alg penalty is disabled (`lambda_alg=0.0`).
 3. On the `(n_algs, total_cost)` Pareto frontier at `alg_budget=200`, `Twisted ZZ-CT` is non-dominated, at least one low-alg baseline (`Insert + OCLL + PLL` or `WV + PLL`) is non-dominated, and `Twisted ZZ-CT` strictly dominates `Vanilla ZZ-CT`.
 
+## Milestone 2: Rust 5c/5e Enumerator & Solver
+
+### Building the Solver
+
+The Rust crate lives at the repository root (`Cargo.toml`, `rust/src/`) with `serde` and `serde_json` as its only dependencies:
+
+```bash
+cargo build --release
+```
+
+### `zz-solver` CLI Modes (JSON over stdio)
+
+- `apply`: applies an HTM algorithm string and returns the resulting 5c/5e state (`cp`, `co`, `ep`, `eo`).
+  ```bash
+  echo '{"alg": "R U R''' U'''"}' | ./target/release/zz-solver apply
+  ```
+- `enumerate`: enumerates symmetry-reduced Step 1 / Step 2 case counts, skip rates, and early budget pruning (`pruned`) for an `IntermediateStateSpec` JSON payload.
+  ```bash
+  ./target/release/zz-solver enumerate < req.json
+  ```
+- `solve`: enumerates and runs the deterministic top-k solver (EO-preserving projected BFS+IDA* for `{U, D, R, L}` subsets, or non-EO split-table IDA* when `F`/`B` are present), independently verifying every returned algorithm.
+  ```bash
+  ./target/release/zz-solver solve < req.json
+  ```
+
+### Python Bridge (`zz_discovery.solver_bridge`)
+
+```python
+from zz_discovery import SolverBridge, find_solver_binary
+
+bridge = SolverBridge()  # honors ZZ_SOLVER_BIN, then target/release, then target/debug
+state = bridge.apply_alg("R U R' U R U2 R'")
+summary = bridge.enumerate_spec(spec, hard_alg_budget=220)
+report = bridge.solve_and_evaluate(method_spec, hard_alg_budget=220, top_k=3)
+```
+
 ## Verification
 
 ```bash

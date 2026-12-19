@@ -48,6 +48,8 @@ __all__ = [
     "evaluate_method",
     "run_baselines",
     "verify_baseline_ordering",
+    "SolverBridge",
+    "find_solver_binary",
 ]
 
 
@@ -56,4 +58,8 @@ def __getattr__(name: str) -> object:
         from . import baselines
 
         return getattr(baselines, name)
+    if name in ("SolverBridge", "find_solver_binary"):
+        from . import solver_bridge
+
+        return getattr(solver_bridge, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
