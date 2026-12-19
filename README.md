@@ -133,5 +133,5 @@ PYTHONPATH=src python3 -m zz_discovery.discover \
 | **`cand_g7` (LS-CP + 2GLL, #1 ≤220)** | **200** | **0.31%** | **24.23** | **1.95** | **27.78** |
 | `cand_g8` (Twisted-DFR 2GLL, stepping stone) | 292 | 0.10% | **23.64** | 2.10 | 31.94 (27.34 raw) |
 
-See **[RESULTS.md](RESULTS.md)** for Conrad Rider VisualCube `S_mid` checkpoint diagrams, real solved Step 1 / Step 2 algorithm demos, and interactive `alg.cubing.net` 3D links.
+New to the project or just want to learn the cubing method? Start with **[METHOD.md](METHOD.md)** (plain-English guide with VisualCube diagrams & 3D demos). For full benchmarks and search math, see **[RESULTS.md](RESULTS.md)** for Conrad Rider VisualCube `S_mid` checkpoint diagrams, real solved Step 1 / Step 2 algorithm demos, and interactive `alg.cubing.net` 3D links.
 <!-- zz-discovery-results:end -->
