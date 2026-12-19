@@ -22,9 +22,10 @@ from .spec import (
 ERGONOMIC_GEN_SETS: tuple[tuple[str, ...], ...] = (
     ("R", "U", "D"),
     ("R", "U", "F"),
-    ("R", "U", "D", "F"),
     ("R", "U", "L"),
+    ("R", "U", "D", "F"),
     ("R", "U", "D", "L"),
+    ("R", "U", "F", "L"),
 )
 
 ADJUST_PRESETS: tuple[tuple[str, ...], ...] = (
@@ -40,6 +41,24 @@ _SEPARATION_PRESETS: tuple[tuple[tuple[str, ...], ...], ...] = (
     (("UFR", "UFL", "UBL", "UBR"), ("DFR",)),
     (("UF", "UL", "UB", "UR"), ("FR",)),
 )
+
+_PSEUDO_SLOT_PRESETS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("FR", ("FR", "UR")),
+    ("FR", ("FR", "UF")),
+    ("DFR", ("DFR", "UFR")),
+    ("DFR", ("DFR", "UBR")),
+)
+
+_COUPLED_PHASING_PRESETS: tuple[tuple[tuple[str, ...], ...], ...] = (
+    (("UF", "UB"),),
+    (("UL", "UR"),),
+    (("UFR", "UBL"),),
+    (("UFL", "UBR"),),
+    (("UF", "UB"), ("UL", "UR")),
+    (("UFR", "UBL"), ("UFL", "UBR")),
+)
+
+_COUPLED_PHASING_WEIGHTS: tuple[float, ...] = (3.0, 3.0, 3.0, 3.0, 1.0, 1.0)
 
 _PERM_MODES: tuple[str, ...] = ("solved", "any", "subset", "ignore")
 _LL_CORNERS: tuple[str, ...] = ("UFR", "UFL", "UBL", "UBR")
@@ -121,7 +140,7 @@ def _finalize_spec(
 
 
 class EvolutionaryMutator:
-    """Stochastic mutator with 6 valid cubing operators over IntermediateStateSpec."""
+    """Stochastic mutator with 8 valid cubing operators over IntermediateStateSpec."""
 
     OPERATORS: tuple[str, ...] = (
         "twist_corner_offset",
@@ -130,7 +149,10 @@ class EvolutionaryMutator:
         "mutate_gens",
         "mutate_piece_separation",
         "mutate_adjust",
+        "swap_slot_piece",
+        "coupled_phase_relax",
     )
+    OPERATOR_WEIGHTS: tuple[float, ...] = (1.0, 0.5, 0.8, 1.2, 0.8, 0.7, 1.5, 1.5)
 
     def __init__(self, rng: random.Random | None = None) -> None:
         self.rng = rng if rng is not None else random.Random()
@@ -143,7 +165,11 @@ class EvolutionaryMutator:
         op_name: str | None = None,
     ) -> MutationResult:
         """Apply one mutation operator to `parent` and return a validated spec."""
-        chosen = op_name if op_name is not None else self.rng.choice(self.OPERATORS)
+        chosen = (
+            op_name
+            if op_name is not None
+            else self.rng.choices(self.OPERATORS, weights=self.OPERATOR_WEIGHTS, k=1)[0]
+        )
         if chosen not in self.OPERATORS:
             raise ValueError(f"Unknown mutation operator: {chosen!r}")
 
@@ -297,7 +323,14 @@ class EvolutionaryMutator:
         elif chosen == "mutate_gens":
             field_name = self.rng.choice(("step1_gens", "step2_gens"))
             current = step1_gens if field_name == "step1_gens" else step2_gens
-            candidates = [g for g in ERGONOMIC_GEN_SETS if g != current]
+            any_flipped = any(pieces[e].orient_offset == 1 for e in ACTIVE_EDGES)
+            if any_flipped:
+                pool = [g for g in ERGONOMIC_GEN_SETS if "F" in g or "B" in g]
+                candidates = [g for g in pool if g != current]
+                if not candidates:
+                    candidates = [g for g in ERGONOMIC_GEN_SETS if g != current]
+            else:
+                candidates = [g for g in ERGONOMIC_GEN_SETS if g != current]
             new_gens = self.rng.choice(candidates)
             if field_name == "step1_gens":
                 step1_gens = new_gens
@@ -317,6 +350,269 @@ class EvolutionaryMutator:
                 candidates = [p for p in _SEPARATION_PRESETS if p != piece_separation]
                 piece_separation = self.rng.choice(candidates)
                 desc = f"set piece_separation -> {piece_separation}"
+
+        elif chosen == "swap_slot_piece":
+            parent_hash = _structural_hash(
+                pieces,
+                piece_separation,
+                step1_gens,
+                step2_gens,
+                allowed_pre_adjust,
+                allowed_post_adjust,
+                corner_co_multiset=corner_co_multiset,
+                dfr_virtual_twist=dfr_virtual_twist,
+            )
+
+            def _strip_slot_groups(
+                sep: tuple[tuple[str, ...], ...],
+            ) -> tuple[tuple[str, ...], ...]:
+                return tuple(g for g in sep if "FR" not in g and "DFR" not in g)
+
+            def _normalize_corner_co() -> None:
+                nonlocal corner_co_multiset, dfr_virtual_twist
+                corner_co_multiset = None
+                dfr_virtual_twist = 0
+                for corner in ACTIVE_CORNERS:
+                    old_c = pieces[corner]
+                    pieces[corner] = PieceSpec(
+                        piece=corner,
+                        perm=old_c.perm,
+                        orient_offset=0,
+                        subset=old_c.subset,
+                    )
+
+            piece_separation = _strip_slot_groups(piece_separation)
+            dfr_old = pieces["DFR"]
+            fr_old = pieces["FR"]
+
+            if self.rng.random() < 0.65:
+                # Direct FR <-> DFR slot-dual swap.
+                if fr_old.perm == "solved" and dfr_old.perm != "solved":
+                    target_slot, relaxed_slot = "DFR", "FR"
+                elif dfr_old.perm == "solved" and fr_old.perm != "solved":
+                    target_slot, relaxed_slot = "FR", "DFR"
+                elif fr_old.perm == "solved" and dfr_old.perm == "solved":
+                    relaxed_slot = self.rng.choice(("FR", "DFR"))
+                    target_slot = "DFR" if relaxed_slot == "FR" else "FR"
+                else:
+                    target_slot = self.rng.choice(("FR", "DFR"))
+                    relaxed_slot = "DFR" if target_slot == "FR" else "FR"
+
+                if (
+                    dfr_virtual_twist != 0
+                    or corner_co_multiset is not None
+                    or sum(pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3 != 0
+                    or pieces["DFR"].orient_offset != 0
+                ):
+                    _normalize_corner_co()
+
+                pieces[relaxed_slot] = PieceSpec(
+                    piece=relaxed_slot,
+                    perm="any",
+                    orient_offset=0,
+                    subset=(),
+                )
+                pieces[target_slot] = PieceSpec(
+                    piece=target_slot,
+                    perm="solved",
+                    orient_offset=0,
+                    subset=(),
+                )
+                desc = f"swap slot dual: {target_slot}=solved, {relaxed_slot}=any"
+            else:
+                # Pseudo-slot perm="subset" variant.
+                filtered_presets = [
+                    (slot_piece, slot_subset)
+                    for slot_piece, slot_subset in _PSEUDO_SLOT_PRESETS
+                    if not (
+                        pieces[slot_piece].perm == "subset"
+                        and pieces[slot_piece].subset == slot_subset
+                        and pieces["DFR" if slot_piece == "FR" else "FR"].perm == "any"
+                    )
+                ]
+                slot_piece, slot_subset = self.rng.choice(
+                    filtered_presets if filtered_presets else list(_PSEUDO_SLOT_PRESETS)
+                )
+                other_slot = "DFR" if slot_piece == "FR" else "FR"
+                if (
+                    dfr_virtual_twist != 0
+                    or corner_co_multiset is not None
+                    or sum(pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3 != 0
+                    or (slot_piece == "DFR" and pieces["DFR"].orient_offset != 0)
+                ):
+                    _normalize_corner_co()
+                pieces[slot_piece] = PieceSpec(
+                    piece=slot_piece,
+                    perm="subset",
+                    orient_offset=0,
+                    subset=slot_subset,
+                )
+                pieces[other_slot] = PieceSpec(
+                    piece=other_slot,
+                    perm="any",
+                    orient_offset=0,
+                    subset=(),
+                )
+                desc = f"pseudo-slot {slot_piece} in {slot_subset}, {other_slot}=any"
+
+            if (
+                _structural_hash(
+                    pieces,
+                    piece_separation,
+                    step1_gens,
+                    step2_gens,
+                    allowed_pre_adjust,
+                    allowed_post_adjust,
+                    corner_co_multiset=corner_co_multiset,
+                    dfr_virtual_twist=dfr_virtual_twist,
+                )
+                == parent_hash
+            ):
+                _normalize_corner_co()
+                alt_target = "FR" if pieces["DFR"].perm == "solved" else "DFR"
+                alt_other = "DFR" if alt_target == "FR" else "FR"
+                pieces[alt_target] = PieceSpec(
+                    piece=alt_target,
+                    perm="solved",
+                    orient_offset=0,
+                    subset=(),
+                )
+                pieces[alt_other] = PieceSpec(
+                    piece=alt_other,
+                    perm="any",
+                    orient_offset=0,
+                    subset=(),
+                )
+                desc = f"swap slot dual: {alt_target}=solved, {alt_other}=any"
+
+        elif chosen == "coupled_phase_relax":
+            parent_hash = _structural_hash(
+                pieces,
+                piece_separation,
+                step1_gens,
+                step2_gens,
+                allowed_pre_adjust,
+                allowed_post_adjust,
+                corner_co_multiset=corner_co_multiset,
+                dfr_virtual_twist=dfr_virtual_twist,
+            )
+            # Normalize orientations so CO parity is 0 mod 3 and solved cube stays in S_mid.
+            corner_co_multiset = None
+            dfr_virtual_twist = 0
+            for piece_name in ACTIVE_CORNERS + ACTIVE_EDGES:
+                old_p = pieces[piece_name]
+                pieces[piece_name] = PieceSpec(
+                    piece=piece_name,
+                    perm=old_p.perm,
+                    orient_offset=0,
+                    subset=old_p.subset,
+                )
+
+            constrained_slots = [
+                p for p in ("FR", "DFR") if pieces[p].perm in ("solved", "subset")
+            ]
+            constrained_ll = [
+                p for p in (_LL_CORNERS + _LL_EDGES) if pieces[p].perm in ("solved", "subset")
+            ]
+            has_sep = bool(piece_separation)
+
+            def _relax_pieces(targets: tuple[str, ...] | list[str]) -> None:
+                for p in targets:
+                    pieces[p] = PieceSpec(
+                        piece=p,
+                        perm="any",
+                        orient_offset=0,
+                        subset=(),
+                    )
+
+            def _pick_phasing(
+                exclude: tuple[tuple[str, ...], ...] | None = None,
+            ) -> tuple[tuple[str, ...], ...]:
+                pairs = [
+                    (preset, weight)
+                    for preset, weight in zip(
+                        _COUPLED_PHASING_PRESETS,
+                        _COUPLED_PHASING_WEIGHTS,
+                    )
+                    if preset != exclude
+                ]
+                if not pairs:
+                    pairs = list(zip(_COUPLED_PHASING_PRESETS, _COUPLED_PHASING_WEIGHTS))
+                presets = [p for p, _ in pairs]
+                weights = [w for _, w in pairs]
+                return self.rng.choices(presets, weights=weights, k=1)[0]
+
+            if has_sep and self.rng.random() < 0.55:
+                # Reverse coupled step: clear phasing, relax LL, tighten one slot piece.
+                piece_separation = ()
+                _relax_pieces(_LL_CORNERS + _LL_EDGES)
+                if pieces["FR"].perm == "solved" and pieces["DFR"].perm != "solved":
+                    tighten_slot, relax_slot = "DFR", "FR"
+                elif pieces["DFR"].perm == "solved" and pieces["FR"].perm != "solved":
+                    tighten_slot, relax_slot = "FR", "DFR"
+                else:
+                    tighten_slot = self.rng.choice(("DFR", "FR"))
+                    relax_slot = "FR" if tighten_slot == "DFR" else "DFR"
+                pieces[tighten_slot] = PieceSpec(
+                    piece=tighten_slot,
+                    perm="solved",
+                    orient_offset=0,
+                    subset=(),
+                )
+                pieces[relax_slot] = PieceSpec(
+                    piece=relax_slot,
+                    perm="any",
+                    orient_offset=0,
+                    subset=(),
+                )
+                desc = f"coupled relax sep, tighten {tighten_slot}=solved"
+            elif len(constrained_slots) == 2:
+                # Both slots constrained (e.g., seed_wv_pll): relax LL and at least one slot.
+                _relax_pieces(constrained_ll)
+                if self.rng.random() < 0.5:
+                    keep_slot = self.rng.choice(("FR", "DFR"))
+                    drop_slot = "DFR" if keep_slot == "FR" else "FR"
+                    pieces[keep_slot] = PieceSpec(
+                        piece=keep_slot,
+                        perm="solved",
+                        orient_offset=0,
+                        subset=(),
+                    )
+                    pieces[drop_slot] = PieceSpec(
+                        piece=drop_slot,
+                        perm="any",
+                        orient_offset=0,
+                        subset=(),
+                    )
+                    piece_separation = ()
+                    desc = f"coupled relax {drop_slot} & LL, keep {keep_slot}=solved"
+                else:
+                    _relax_pieces(("FR", "DFR"))
+                    piece_separation = _pick_phasing(exclude=parent.piece_separation)
+                    desc = f"coupled relax slots & LL, phase {piece_separation}"
+            else:
+                # Default: relax constrained slots & LL, tighten coupled phasing preset.
+                _relax_pieces(constrained_slots)
+                _relax_pieces(constrained_ll)
+                piece_separation = _pick_phasing(exclude=parent.piece_separation)
+                desc = f"coupled relax slots/LL, phase {piece_separation}"
+
+            if (
+                _structural_hash(
+                    pieces,
+                    piece_separation,
+                    step1_gens,
+                    step2_gens,
+                    allowed_pre_adjust,
+                    allowed_post_adjust,
+                    corner_co_multiset=corner_co_multiset,
+                    dfr_virtual_twist=dfr_virtual_twist,
+                )
+                == parent_hash
+            ):
+                _relax_pieces(("FR", "DFR") + _LL_CORNERS + _LL_EDGES)
+                piece_separation = _pick_phasing(exclude=piece_separation)
+                desc = f"coupled relax slots/LL, phase {piece_separation}"
 
         else:  # mutate_adjust
             field_name = self.rng.choice(("allowed_pre_adjust", "allowed_post_adjust"))
@@ -392,25 +688,79 @@ class LLMBottleneckMutator:
         self.timeout_s = timeout_s
         self.fallback = fallback if fallback is not None else EvolutionaryMutator()
 
+    def build_prompt_payload(
+        self,
+        parent: IntermediateStateSpec,
+        report: EvaluationReport | None = None,
+        *,
+        max_algs: int = 220,
+        stepping_stone_max_algs: int | None = None,
+    ) -> dict[str, Any]:
+        """Build the structured JSON prompt payload for bottleneck-guided LLM mutation."""
+        bottlenecks = list(report.bottlenecks[:5]) if report is not None else []
+        rec_breakdowns = (
+            [
+                {
+                    "v_blind": float(rb.v_blind),
+                    "k_min": int(rb.k_min),
+                    "t_offset": float(rb.t_offset),
+                    "total_score": float(rb.total_score),
+                    "collision_groups": int(rb.collision_groups),
+                }
+                for rb in report.rec_breakdowns
+            ]
+            if report is not None
+            else []
+        )
+        budget_note = f"<= {max_algs}"
+        if stepping_stone_max_algs is not None and stepping_stone_max_algs > max_algs:
+            budget_note += (
+                f" (stepping-stone intermediates up to <= {stepping_stone_max_algs} are allowed)"
+            )
+        return {
+            "task": (
+                "Propose a single improved IntermediateStateSpec JSON object to reduce "
+                f"worst-case MCC bottlenecks and recognition cost while targeting total alg count {budget_note}. "
+                "Prefer coupled phasing + relaxation mutations (e.g., pair a piece_separation like "
+                "[[\"UF\", \"UB\"]] or [[\"UF\", \"UB\"], [\"UL\", \"UR\"]] with relaxing a constrained slot piece, "
+                "keeping corner CO sum 0 mod 3 and the solved cube inside S_mid), slot-dual swaps "
+                "(DFR=solved/FR=any or pseudo-slot subset), and balanced Step 2 generator sets "
+                "such as [\"R\", \"U\", \"D\", \"L\"], [\"R\", \"U\", \"F\", \"L\"], or [\"R\", \"U\", \"D\", \"F\"]. "
+                "Return ONLY valid JSON matching the parent schema."
+            ),
+            "parent_spec": parent.to_dict(),
+            "target_budget": max_algs,
+            **(
+                {"stepping_stone_max_algs": stepping_stone_max_algs}
+                if stepping_stone_max_algs is not None
+                else {}
+            ),
+            "parent_n_algs": report.n_algs if report is not None else None,
+            "parent_total_cost": report.total_cost if report is not None else None,
+            "rec_breakdowns": rec_breakdowns,
+            "top_bottlenecks": [
+                {"alg": alg, "mcc": cost} for alg, cost in bottlenecks
+            ],
+        }
+
     def mutate(
         self,
         parent: IntermediateStateSpec,
         report: EvaluationReport | None = None,
         generation: int = 0,
+        *,
+        parent_report: EvaluationReport | None = None,
+        max_algs: int = 220,
+        stepping_stone_max_algs: int | None = None,
     ) -> MutationResult:
         """Request a mutated IntermediateStateSpec from an LLM endpoint, or fall back."""
-        bottlenecks = list(report.bottlenecks[:5]) if report is not None else []
-        prompt = {
-            "task": (
-                "Propose a single improved IntermediateStateSpec JSON object to reduce "
-                "worst-case MCC bottlenecks while keeping total alg count <= 220. "
-                "Return ONLY valid JSON matching the parent schema."
-            ),
-            "parent_spec": parent.to_dict(),
-            "top_bottlenecks": [
-                {"alg": alg, "mcc": cost} for alg, cost in bottlenecks
-            ],
-        }
+        effective_report = report if report is not None else parent_report
+        prompt = self.build_prompt_payload(
+            parent,
+            report=effective_report,
+            max_algs=max_algs,
+            stepping_stone_max_algs=stepping_stone_max_algs,
+        )
         body = {
             "model": self.model,
             "temperature": 0.4,

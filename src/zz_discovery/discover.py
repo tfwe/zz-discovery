@@ -101,6 +101,31 @@ def seed_wv_pll() -> IntermediateStateSpec:
     )
 
 
+def seed_dfr_slot_dual() -> IntermediateStateSpec:
+    """Slot-dual ZZ-CT intermediate state (DFR solved, FR any, all CO=0, <R,U,D,F>).
+
+    Enumerates to 104 Step 1 + 93 Step 2 = 197 algs (0.278% Step 2 skip rate).
+    """
+    pieces: dict[str, PieceSpec] = {
+        corner: PieceSpec(
+            piece=corner,
+            perm=("solved" if corner == "DFR" else "any"),
+            orient_offset=0,
+        )
+        for corner in ACTIVE_CORNERS
+    }
+    for edge in ACTIVE_EDGES:
+        pieces[edge] = PieceSpec(piece=edge, perm="any", orient_offset=0)
+    return IntermediateStateSpec(
+        name="seed_dfr_slot_dual",
+        pieces=pieces,
+        step1_gens=_DEFAULT_GENS,
+        step2_gens=_DEFAULT_GENS,
+        allowed_pre_adjust=_DEFAULT_ADJUST,
+        allowed_post_adjust=_DEFAULT_ADJUST,
+    )
+
+
 def default_seeds() -> list[IntermediateStateSpec]:
     """Return the three built-in full-coverage <R,U,D,F> seed specs."""
     return [seed_vanilla_zz_ct(), seed_twisted_zz_ct(), seed_wv_pll()]
@@ -122,6 +147,8 @@ class DiscoveryConfig:
     llm_url: str | None = None
     llm_model: str | None = None
     resume_path: Path | None = None
+    stepping_stone_max_algs: int | None = None
+    include_slot_dual_seed: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,13 +163,48 @@ class DiscoveryStats:
     elapsed_s: float
 
 
+def _effective_max_algs(config: DiscoveryConfig) -> int:
+    if (
+        config.stepping_stone_max_algs is not None
+        and config.stepping_stone_max_algs > config.hard_alg_budget
+    ):
+        return config.stepping_stone_max_algs
+    return config.hard_alg_budget
+
+
+def _budget_filter(config: DiscoveryConfig) -> int | None:
+    if (
+        config.stepping_stone_max_algs is not None
+        and config.stepping_stone_max_algs > config.hard_alg_budget
+    ):
+        return config.hard_alg_budget
+    return None
+
+
 def _build_archive_config(config: DiscoveryConfig) -> ArchiveConfig:
     base_bins = (0, 50, 100, 150, 200, 220)
-    alg_bins = (
-        base_bins
-        if config.hard_alg_budget <= base_bins[-1]
-        else base_bins + (config.hard_alg_budget,)
-    )
+    effective_max = _effective_max_algs(config)
+    if (
+        config.stepping_stone_max_algs is not None
+        and config.stepping_stone_max_algs > max(base_bins[-1], config.hard_alg_budget)
+    ):
+        edges = list(base_bins)
+        if config.hard_alg_budget > edges[-1]:
+            edges.append(config.hard_alg_budget)
+        cursor = ((edges[-1] // 100) + 1) * 100
+        while cursor < config.stepping_stone_max_algs:
+            if (
+                cursor - edges[-1] >= 40
+                and config.stepping_stone_max_algs - cursor >= 40
+            ):
+                edges.append(cursor)
+            cursor += 100
+        edges.append(config.stepping_stone_max_algs)
+        alg_bins = tuple(edges)
+    elif effective_max <= base_bins[-1]:
+        alg_bins = base_bins
+    else:
+        alg_bins = base_bins + (effective_max,)
     return ArchiveConfig(
         alg_bins=alg_bins,
         min_required_coverage=config.min_required_coverage,
@@ -164,10 +226,20 @@ def run_discovery(
     solver_bridge = bridge if bridge is not None else SolverBridge()
     ev_cfg = eval_config if eval_config is not None else EvaluatorConfig()
 
+    effective_max_algs = _effective_max_algs(config)
+    max_algs_filter = _budget_filter(config)
+
     if archive is not None:
         arch = archive
     elif config.resume_path is not None and Path(config.resume_path).is_file():
-        arch = MapElitesArchive.load_json(Path(config.resume_path))
+        loaded = MapElitesArchive.load_json(Path(config.resume_path))
+        if loaded.config.alg_bins[-1] < effective_max_algs:
+            expanded = MapElitesArchive(config=_build_archive_config(config))
+            for entry in loaded.elites():
+                expanded.insert(entry)
+            arch = expanded
+        else:
+            arch = loaded
     else:
         arch = MapElitesArchive(config=_build_archive_config(config))
 
@@ -197,7 +269,7 @@ def run_discovery(
         res = solver_bridge.evaluate_candidate(
             spec,
             config=ev_cfg,
-            hard_alg_budget=config.hard_alg_budget,
+            hard_alg_budget=effective_max_algs,
             top_k=config.top_k,
             max_cases_per_step=config.max_cases_per_step,
             min_required_coverage=config.min_required_coverage,
@@ -226,6 +298,8 @@ def run_discovery(
 
     if len(arch) == 0:
         seed_specs = list(seeds) if seeds is not None else default_seeds()
+        if seeds is None and config.include_slot_dual_seed:
+            seed_specs.append(seed_dfr_slot_dual())
         for spec in seed_specs:
             _evaluate_and_insert(spec, generation=0, parent_name=None, mutation_op="seed")
         if verbose:
@@ -244,7 +318,13 @@ def run_discovery(
         for _ in range(config.batch_size):
             parent = arch.sample_parent(rng)
             if llm_mutator is not None:
-                mut = llm_mutator.mutate(parent.spec, report=parent.report, generation=gen)
+                mut = llm_mutator.mutate(
+                    parent.spec,
+                    report=parent.report,
+                    generation=gen,
+                    max_algs=config.hard_alg_budget,
+                    stepping_stone_max_algs=config.stepping_stone_max_algs,
+                )
             else:
                 mut = evo_mutator.mutate(parent.spec, generation=gen)
             _evaluate_and_insert(
@@ -267,7 +347,7 @@ def run_discovery(
         report_path = Path(config.report_md_path)
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
-            arch.summary_markdown() + "\n",
+            arch.summary_markdown(max_algs_filter=max_algs_filter) + "\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -301,6 +381,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume", type=Path, default=None)
     parser.add_argument("--llm-url", type=str, default=None)
     parser.add_argument("--llm-model", type=str, default=None)
+    parser.add_argument("--stepping-stone-max-algs", type=int, default=None)
+    parser.add_argument("--include-slot-dual-seed", action="store_true", default=False)
     return parser
 
 
@@ -320,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
         resume_path=args.resume,
         llm_url=args.llm_url,
         llm_model=args.llm_model,
+        stepping_stone_max_algs=args.stepping_stone_max_algs,
+        include_slot_dual_seed=args.include_slot_dual_seed,
     )
     archive, stats = run_discovery(config, verbose=True)
     print(
@@ -328,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         f"cache_hits={stats.cache_hits} elapsed_s={stats.elapsed_s:.2f}"
     )
     print()
-    print(archive.summary_markdown())
+    print(archive.summary_markdown(max_algs_filter=_budget_filter(config)))
     return 0
 
 
