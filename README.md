@@ -74,6 +74,34 @@ summary = bridge.enumerate_spec(spec, hard_alg_budget=220)
 report = bridge.solve_and_evaluate(method_spec, hard_alg_budget=220, top_k=3)
 ```
 
+## Milestone 3: MAP-Elites Discovery Loop
+
+### Modules (`src/zz_discovery/`)
+
+- `archive.py`: 2D MAP-Elites archive (`ArchiveConfig`, `ArchiveEntry`, `MapElitesArchive`) over `(n_algs, skip_rate)` with strict solve-coverage rejection, Pareto frontier computation, JSON checkpoint/resume, and Markdown table rendering.
+- `mutator.py`: `EvolutionaryMutator` (6 valid cubing operators: `twist_corner_offset`, `flip_edge_offset`, `toggle_piece_perm`, `mutate_gens`, `mutate_piece_separation`, `mutate_adjust`) and `LLMBottleneckMutator` (OpenAI-compatible stdlib `urllib.request` client with graceful evolutionary fallback).
+- `solver_bridge.py`: Adds `canonical_spec_hash`, `SolveEvaluationResult`, in-memory enum/solve caching, and `SolverBridge.evaluate_candidate()` with fail-closed `min_required_coverage` guarding.
+- `discover.py`: Full-coverage `<R, U, D>` seed builders (`seed_vanilla_zz_ct`, `seed_twisted_zz_ct`, `seed_wv_pll`), `DiscoveryConfig`, `DiscoveryStats`, `run_discovery()`, and the runnable CLI.
+
+### Running the Discovery CLI
+
+Pure evolutionary run:
+
+```bash
+PYTHONPATH=src python3 -m zz_discovery.discover \
+  --generations 10 --batch-size 6 --budget 220 \
+  --out results/m3_archive.json --report-md results/m3_report.md
+```
+
+Resume from a checkpoint with LLM-guided bottleneck mutations (falls back cleanly to evolutionary operators if the endpoint is unavailable or returns invalid JSON):
+
+```bash
+PYTHONPATH=src python3 -m zz_discovery.discover \
+  --resume results/m3_archive.json --generations 10 --batch-size 6 \
+  --llm-url http://localhost:8000/v1 --llm-model local-model \
+  --out results/m3_archive.json --report-md results/m3_report.md
+```
+
 ## Verification
 
 ```bash
