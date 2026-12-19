@@ -1757,7 +1757,7 @@ mod tests {
                 PieceSpec {
                     piece: c.to_string(),
                     perm: "any".to_string(),
-                    orient_offset: offset,
+                    orient_offset: Some(offset),
                     subset: vec![],
                 },
             );
@@ -1768,7 +1768,7 @@ mod tests {
                 PieceSpec {
                     piece: e.to_string(),
                     perm: if e == "FR" { "solved" } else { "any" }.to_string(),
-                    orient_offset: 0,
+                    orient_offset: Some(0),
                     subset: vec![],
                 },
             );
@@ -1784,6 +1784,7 @@ mod tests {
             allowed_post_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
             corner_co_multiset: None,
             dfr_virtual_twist: 0,
+            u_cp_solved: false,
         }
     }
 
@@ -1959,6 +1960,72 @@ mod tests {
                         alg
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn solve_cp_first_2gll_100_percent() {
+        let mut spec = make_zz_ct_spec("cp_first_2gll", false, &["R", "U", "D", "F"]);
+        spec.u_cp_solved = true;
+        spec.step2_gens = vec!["R".into(), "U".into()];
+        spec.pieces.get_mut("DFR").unwrap().perm = "solved".to_string();
+        spec.pieces.get_mut("DFR").unwrap().orient_offset = Some(0);
+        spec.pieces.get_mut("FR").unwrap().perm = "solved".to_string();
+        for c in ["UFR", "UFL", "UBL", "UBR"] {
+            spec.pieces.get_mut(c).unwrap().orient_offset = None;
+        }
+        let compiled = spec.compile().unwrap();
+        let cfg = SolveConfig::default();
+        let cap: Option<usize> = if cfg!(debug_assertions) {
+            Some(12)
+        } else {
+            None
+        };
+        let out = solve_spec(&spec, 220, &cfg, cap).unwrap();
+        assert!(!out.pruned);
+        assert_eq!(out.step1_case_count, 116);
+        assert_eq!(out.step2_case_count, 84);
+        let post_targets: HashSet<Cube5c5e> = ["", "U", "U'", "U2"]
+            .iter()
+            .map(|a| Cube5c5e::solved().apply_alg(a).unwrap())
+            .collect();
+        for c in &out.step1_solved {
+            assert!(!c.algs.is_empty(), "cp_first_2gll step1 unsolved: {:?}", c);
+            let start = Cube5c5e::from_active(c.cp, c.co, c.ep, c.eo);
+            for alg in &c.algs {
+                for tok in alg.split_ascii_whitespace() {
+                    let ch = tok.chars().next().unwrap();
+                    assert!(
+                        matches!(ch, 'R' | 'U' | 'D' | 'F'),
+                        "bad step1 move {} in {}",
+                        tok,
+                        alg
+                    );
+                }
+                let end = start.apply_alg(alg).unwrap();
+                assert!(
+                    end.is_eo_f2l_minus_1() && compiled.matches(&end),
+                    "bad step1 alg: {}",
+                    alg
+                );
+            }
+        }
+        for c in &out.step2_solved {
+            assert!(!c.algs.is_empty(), "cp_first_2gll step2 unsolved: {:?}", c);
+            let start = Cube5c5e::from_active(c.cp, c.co, c.ep, c.eo);
+            for alg in &c.algs {
+                for tok in alg.split_ascii_whitespace() {
+                    let ch = tok.chars().next().unwrap();
+                    assert!(
+                        matches!(ch, 'R' | 'U'),
+                        "bad step2 non-2gen move {} in {}",
+                        tok,
+                        alg
+                    );
+                }
+                let end = start.apply_alg(alg).unwrap();
+                assert!(post_targets.contains(&end), "bad step2 alg: {}", alg);
             }
         }
     }

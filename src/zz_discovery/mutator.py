@@ -28,6 +28,8 @@ ERGONOMIC_GEN_SETS: tuple[tuple[str, ...], ...] = (
     ("R", "U", "F", "L"),
 )
 
+_TWO_GEN_SET: tuple[str, ...] = ("R", "U")
+
 ADJUST_PRESETS: tuple[tuple[str, ...], ...] = (
     ("", "U", "U'", "U2"),
     ("",),
@@ -85,6 +87,7 @@ def _structural_hash(
     allowed_post_adjust: tuple[str, ...],
     corner_co_multiset: tuple[int, ...] | None = None,
     dfr_virtual_twist: int = 0,
+    u_cp_solved: bool = False,
 ) -> str:
     payload: dict[str, Any] = {
         "pieces": {k: v.to_dict() for k, v in pieces.items()},
@@ -98,6 +101,8 @@ def _structural_hash(
         payload["corner_co_multiset"] = list(corner_co_multiset)
     if dfr_virtual_twist != 0:
         payload["dfr_virtual_twist"] = dfr_virtual_twist
+    if u_cp_solved:
+        payload["u_cp_solved"] = True
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:8]
 
@@ -113,6 +118,7 @@ def _finalize_spec(
     allowed_post_adjust: tuple[str, ...],
     corner_co_multiset: tuple[int, ...] | None = None,
     dfr_virtual_twist: int = 0,
+    u_cp_solved: bool = False,
 ) -> IntermediateStateSpec:
     short_hash = _structural_hash(
         pieces,
@@ -123,6 +129,7 @@ def _finalize_spec(
         allowed_post_adjust,
         corner_co_multiset=corner_co_multiset,
         dfr_virtual_twist=dfr_virtual_twist,
+        u_cp_solved=u_cp_solved,
     )
     name = f"cand_g{generation}_{op_name}_{short_hash}"
     spec = IntermediateStateSpec(
@@ -135,12 +142,13 @@ def _finalize_spec(
         allowed_post_adjust=allowed_post_adjust,
         corner_co_multiset=corner_co_multiset,
         dfr_virtual_twist=dfr_virtual_twist,
+        u_cp_solved=u_cp_solved,
     )
     return IntermediateStateSpec.from_dict(spec.to_dict())
 
 
 class EvolutionaryMutator:
-    """Stochastic mutator with 8 valid cubing operators over IntermediateStateSpec."""
+    """Stochastic mutator with 9 valid cubing operators over IntermediateStateSpec."""
 
     OPERATORS: tuple[str, ...] = (
         "twist_corner_offset",
@@ -151,8 +159,9 @@ class EvolutionaryMutator:
         "mutate_adjust",
         "swap_slot_piece",
         "coupled_phase_relax",
+        "coupled_cp_co_swap",
     )
-    OPERATOR_WEIGHTS: tuple[float, ...] = (1.0, 0.5, 0.8, 1.2, 0.8, 0.7, 1.5, 1.5)
+    OPERATOR_WEIGHTS: tuple[float, ...] = (1.0, 0.5, 0.8, 1.2, 0.8, 0.7, 1.5, 1.5, 1.5)
 
     def __init__(self, rng: random.Random | None = None) -> None:
         self.rng = rng if rng is not None else random.Random()
@@ -181,6 +190,7 @@ class EvolutionaryMutator:
         allowed_post_adjust = parent.allowed_post_adjust
         corner_co_multiset = parent.corner_co_multiset
         dfr_virtual_twist = parent.dfr_virtual_twist
+        u_cp_solved = parent.u_cp_solved
 
         if chosen == "twist_corner_offset":
             mode_roll = self.rng.random()
@@ -189,6 +199,9 @@ class EvolutionaryMutator:
                 choices = [t for t in (0, 1, 2) if t != dfr_virtual_twist]
                 dfr_virtual_twist = self.rng.choice(choices)
                 corner_co_multiset = None
+                u_cp_solved = False
+                if step2_gens == _TWO_GEN_SET:
+                    step2_gens = ("R", "U", "D", "F")
                 for corner in ACTIVE_CORNERS:
                     old_c = pieces[corner]
                     pieces[corner] = PieceSpec(
@@ -207,6 +220,9 @@ class EvolutionaryMutator:
                     ms_choices = ((0, 0, 0, 2), (2, 2, 2, 2), (0, 0, 1, 1))
                 corner_co_multiset = self.rng.choice(ms_choices)
                 dfr_virtual_twist = 0
+                u_cp_solved = False
+                if step2_gens == _TWO_GEN_SET:
+                    step2_gens = ("R", "U", "D", "F")
                 old_dfr = pieces["DFR"]
                 pieces["DFR"] = PieceSpec(
                     piece="DFR",
@@ -239,7 +255,7 @@ class EvolutionaryMutator:
                 pieces[target] = PieceSpec(
                     piece=target,
                     perm=old_target.perm,
-                    orient_offset=(old_target.orient_offset + delta) % 3,
+                    orient_offset=((old_target.orient_offset or 0) + delta) % 3,
                     subset=old_target.subset,
                 )
                 comp = (-delta) % 3
@@ -249,7 +265,7 @@ class EvolutionaryMutator:
                         pieces[corner] = PieceSpec(
                             piece=corner,
                             perm=old_c.perm,
-                            orient_offset=(old_c.orient_offset + comp) % 3,
+                            orient_offset=((old_c.orient_offset or 0) + comp) % 3,
                             subset=old_c.subset,
                         )
                     desc = f"twist DFR +{delta} mod 3, LL corners +{comp} mod 3"
@@ -260,7 +276,7 @@ class EvolutionaryMutator:
                     pieces[partner] = PieceSpec(
                         piece=partner,
                         perm=old_p.perm,
-                        orient_offset=(old_p.orient_offset + comp) % 3,
+                        orient_offset=((old_p.orient_offset or 0) + comp) % 3,
                         subset=old_p.subset,
                     )
                     desc = f"twist {target} +{delta} mod 3, balance {partner} +{comp} mod 3"
@@ -272,7 +288,7 @@ class EvolutionaryMutator:
                 k=1,
             )[0]
             old_target = pieces[target]
-            new_orient = (old_target.orient_offset + 1) % 2
+            new_orient = ((old_target.orient_offset or 0) + 1) % 2
             pieces[target] = PieceSpec(
                 piece=target,
                 perm=old_target.perm,
@@ -309,6 +325,7 @@ class EvolutionaryMutator:
                 and new_perm != "ignore"
                 and corner_co_multiset is not None
                 and dfr_virtual_twist == 0
+                and new_orient_offset is not None
                 and (sum(corner_co_multiset) + new_orient_offset) % 3 != 0
             ):
                 new_orient_offset = (-sum(corner_co_multiset)) % 3
@@ -324,11 +341,18 @@ class EvolutionaryMutator:
             field_name = self.rng.choice(("step1_gens", "step2_gens"))
             current = step1_gens if field_name == "step1_gens" else step2_gens
             any_flipped = any(pieces[e].orient_offset == 1 for e in ACTIVE_EDGES)
+            cp_constrained = u_cp_solved or (
+                pieces["DFR"].perm == "solved"
+                and all(pieces[c].perm == "solved" for c in _LL_CORNERS)
+            )
             if any_flipped:
                 pool = [g for g in ERGONOMIC_GEN_SETS if "F" in g or "B" in g]
                 candidates = [g for g in pool if g != current]
                 if not candidates:
                     candidates = [g for g in ERGONOMIC_GEN_SETS if g != current]
+            elif field_name == "step2_gens" and cp_constrained:
+                pool_s2 = (*ERGONOMIC_GEN_SETS, _TWO_GEN_SET)
+                candidates = [g for g in pool_s2 if g != current]
             else:
                 candidates = [g for g in ERGONOMIC_GEN_SETS if g != current]
             new_gens = self.rng.choice(candidates)
@@ -361,6 +385,7 @@ class EvolutionaryMutator:
                 allowed_post_adjust,
                 corner_co_multiset=corner_co_multiset,
                 dfr_virtual_twist=dfr_virtual_twist,
+                u_cp_solved=u_cp_solved,
             )
 
             def _strip_slot_groups(
@@ -369,9 +394,12 @@ class EvolutionaryMutator:
                 return tuple(g for g in sep if "FR" not in g and "DFR" not in g)
 
             def _normalize_corner_co() -> None:
-                nonlocal corner_co_multiset, dfr_virtual_twist
+                nonlocal corner_co_multiset, dfr_virtual_twist, u_cp_solved, step2_gens
                 corner_co_multiset = None
                 dfr_virtual_twist = 0
+                u_cp_solved = False
+                if step2_gens == _TWO_GEN_SET:
+                    step2_gens = ("R", "U", "D", "F")
                 for corner in ACTIVE_CORNERS:
                     old_c = pieces[corner]
                     pieces[corner] = PieceSpec(
@@ -380,6 +408,20 @@ class EvolutionaryMutator:
                         orient_offset=0,
                         subset=old_c.subset,
                     )
+
+            def _corner_co_needs_norm() -> bool:
+                return (
+                    dfr_virtual_twist != 0
+                    or corner_co_multiset is not None
+                    or any(pieces[c].orient_offset is None for c in ACTIVE_CORNERS)
+                    or sum(
+                        pieces[c].orient_offset
+                        for c in ACTIVE_CORNERS
+                        if pieces[c].orient_offset is not None
+                    )
+                    % 3
+                    != 0
+                )
 
             piece_separation = _strip_slot_groups(piece_separation)
             dfr_old = pieces["DFR"]
@@ -398,12 +440,7 @@ class EvolutionaryMutator:
                     target_slot = self.rng.choice(("FR", "DFR"))
                     relaxed_slot = "DFR" if target_slot == "FR" else "FR"
 
-                if (
-                    dfr_virtual_twist != 0
-                    or corner_co_multiset is not None
-                    or sum(pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3 != 0
-                    or pieces["DFR"].orient_offset != 0
-                ):
+                if _corner_co_needs_norm() or pieces["DFR"].orient_offset != 0 or u_cp_solved:
                     _normalize_corner_co()
 
                 pieces[relaxed_slot] = PieceSpec(
@@ -435,10 +472,9 @@ class EvolutionaryMutator:
                 )
                 other_slot = "DFR" if slot_piece == "FR" else "FR"
                 if (
-                    dfr_virtual_twist != 0
-                    or corner_co_multiset is not None
-                    or sum(pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3 != 0
+                    _corner_co_needs_norm()
                     or (slot_piece == "DFR" and pieces["DFR"].orient_offset != 0)
+                    or u_cp_solved
                 ):
                     _normalize_corner_co()
                 pieces[slot_piece] = PieceSpec(
@@ -465,6 +501,7 @@ class EvolutionaryMutator:
                     allowed_post_adjust,
                     corner_co_multiset=corner_co_multiset,
                     dfr_virtual_twist=dfr_virtual_twist,
+                    u_cp_solved=u_cp_solved,
                 )
                 == parent_hash
             ):
@@ -495,10 +532,14 @@ class EvolutionaryMutator:
                 allowed_post_adjust,
                 corner_co_multiset=corner_co_multiset,
                 dfr_virtual_twist=dfr_virtual_twist,
+                u_cp_solved=u_cp_solved,
             )
             # Normalize orientations so CO parity is 0 mod 3 and solved cube stays in S_mid.
             corner_co_multiset = None
             dfr_virtual_twist = 0
+            u_cp_solved = False
+            if step2_gens == _TWO_GEN_SET:
+                step2_gens = ("R", "U", "D", "F")
             for piece_name in ACTIVE_CORNERS + ACTIVE_EDGES:
                 old_p = pieces[piece_name]
                 pieces[piece_name] = PieceSpec(
@@ -607,12 +648,184 @@ class EvolutionaryMutator:
                     allowed_post_adjust,
                     corner_co_multiset=corner_co_multiset,
                     dfr_virtual_twist=dfr_virtual_twist,
+                    u_cp_solved=u_cp_solved,
                 )
                 == parent_hash
             ):
                 _relax_pieces(("FR", "DFR") + _LL_CORNERS + _LL_EDGES)
                 piece_separation = _pick_phasing(exclude=piece_separation)
                 desc = f"coupled relax slots/LL, phase {piece_separation}"
+
+        elif chosen == "coupled_cp_co_swap":
+            parent_hash = _structural_hash(
+                pieces,
+                piece_separation,
+                step1_gens,
+                step2_gens,
+                allowed_pre_adjust,
+                allowed_post_adjust,
+                corner_co_multiset=corner_co_multiset,
+                dfr_virtual_twist=dfr_virtual_twist,
+                u_cp_solved=u_cp_solved,
+            )
+            relaxed_corners = [
+                c for c in ACTIVE_CORNERS if pieces[c].orient_offset is None
+            ]
+            corner_co_multiset = None
+            dfr_virtual_twist = 0
+            any_flipped = any(pieces[e].orient_offset == 1 for e in ACTIVE_EDGES)
+
+            def _apply_co_first_restore() -> str:
+                nonlocal u_cp_solved, piece_separation, step2_gens
+                u_cp_solved = False
+                piece_separation = ()
+                if step2_gens == _TWO_GEN_SET:
+                    step2_gens = ("R", "U", "D", "F")
+                keep_slot = self.rng.choice(("FR", "DFR"))
+                drop_slot = "DFR" if keep_slot == "FR" else "FR"
+                for c in ACTIVE_CORNERS:
+                    pieces[c] = PieceSpec(
+                        piece=c,
+                        perm=("solved" if c == keep_slot else "any"),
+                        orient_offset=0,
+                    )
+                for e in ACTIVE_EDGES:
+                    pieces[e] = PieceSpec(
+                        piece=e,
+                        perm=("solved" if e == keep_slot else "any"),
+                        orient_offset=pieces[e].orient_offset or 0,
+                    )
+                return f"restore CO-first, relax CP/sep, keep {keep_slot}=solved, {drop_slot}=any"
+
+            def _apply_2gll(free_dfr: bool) -> str:
+                nonlocal u_cp_solved, piece_separation, step2_gens
+                u_cp_solved = True
+                piece_separation = ()
+                for c in _LL_CORNERS:
+                    pieces[c] = PieceSpec(piece=c, perm="any", orient_offset=None)
+                pieces["DFR"] = PieceSpec(
+                    piece="DFR",
+                    perm="solved",
+                    orient_offset=(None if free_dfr else 0),
+                )
+                for e in _LL_EDGES:
+                    pieces[e] = PieceSpec(
+                        piece=e,
+                        perm="any",
+                        orient_offset=pieces[e].orient_offset or 0,
+                    )
+                pieces["FR"] = PieceSpec(
+                    piece="FR",
+                    perm="solved",
+                    orient_offset=pieces["FR"].orient_offset or 0,
+                )
+                if not any_flipped and self.rng.random() < 0.7:
+                    step2_gens = _TWO_GEN_SET
+                elif any_flipped and step2_gens == _TWO_GEN_SET:
+                    step2_gens = ("R", "U", "D", "F")
+                n_free = 5 if free_dfr else 4
+                return f"CP-first 2GLL: u_cp_solved=True, {n_free} corners CO=None, step2={step2_gens}"
+
+            if len(relaxed_corners) >= 2 and self.rng.random() < 0.45:
+                desc = _apply_co_first_restore()
+            else:
+                roll = self.rng.random()
+                if roll < 0.55:
+                    free_dfr = self.rng.random() < 0.30
+                    desc = _apply_2gll(free_dfr=free_dfr)
+                elif roll < 0.80:
+                    u_cp_solved = False
+                    if step2_gens == _TWO_GEN_SET:
+                        step2_gens = ("R", "U", "D", "F")
+                    for c in _LL_CORNERS:
+                        pieces[c] = PieceSpec(piece=c, perm="any", orient_offset=None)
+                    pieces["DFR"] = PieceSpec(piece="DFR", perm="solved", orient_offset=0)
+                    for e in _LL_EDGES:
+                        pieces[e] = PieceSpec(
+                            piece=e,
+                            perm="any",
+                            orient_offset=pieces[e].orient_offset or 0,
+                        )
+                    pieces["FR"] = PieceSpec(
+                        piece="FR",
+                        perm="solved",
+                        orient_offset=pieces["FR"].orient_offset or 0,
+                    )
+                    piece_separation = self.rng.choice(
+                        (
+                            (("UFR", "UBL"), ("UFL", "UBR")),
+                            (("UF", "UB"), ("UL", "UR")),
+                        )
+                    )
+                    desc = (
+                        "partial-CO 4 U-corners None + slot/separation "
+                        f"{piece_separation}"
+                    )
+                else:
+                    u_cp_solved = False
+                    if step2_gens == _TWO_GEN_SET:
+                        step2_gens = ("R", "U", "D", "F")
+                    for e in ACTIVE_EDGES:
+                        pieces[e] = PieceSpec(
+                            piece=e,
+                            perm=pieces[e].perm,
+                            orient_offset=pieces[e].orient_offset or 0,
+                            subset=pieces[e].subset,
+                        )
+                    if self.rng.random() < 0.5:
+                        pair = self.rng.choice((("UFR", "UBL"), ("UFL", "UBR")))
+                        for c in _LL_CORNERS:
+                            pieces[c] = PieceSpec(
+                                piece=c,
+                                perm="any",
+                                orient_offset=(None if c in pair else 0),
+                            )
+                        pieces["DFR"] = PieceSpec(
+                            piece="DFR", perm="solved", orient_offset=0
+                        )
+                        pieces["FR"] = PieceSpec(
+                            piece="FR",
+                            perm="any",
+                            orient_offset=pieces["FR"].orient_offset or 0,
+                        )
+                        piece_separation = (("UFR", "UBL"), ("UFL", "UBR"))
+                        desc = f"partial-CO relax {pair} + corner separation"
+                    else:
+                        free_trio = ("UFL", "UBR", "DFR")
+                        for c in ACTIVE_CORNERS:
+                            pieces[c] = PieceSpec(
+                                piece=c,
+                                perm="any",
+                                orient_offset=(None if c in free_trio else 0),
+                            )
+                        pieces["FR"] = PieceSpec(
+                            piece="FR",
+                            perm="solved",
+                            orient_offset=pieces["FR"].orient_offset or 0,
+                        )
+                        piece_separation = (("UFR", "UBL"),)
+                        desc = "partial-CO relax (UFL, UBR, DFR) + corner separation"
+
+            if (
+                _structural_hash(
+                    pieces,
+                    piece_separation,
+                    step1_gens,
+                    step2_gens,
+                    allowed_pre_adjust,
+                    allowed_post_adjust,
+                    corner_co_multiset=corner_co_multiset,
+                    dfr_virtual_twist=dfr_virtual_twist,
+                    u_cp_solved=u_cp_solved,
+                )
+                == parent_hash
+            ):
+                if parent.u_cp_solved and parent.pieces["DFR"].orient_offset == 0:
+                    desc = _apply_2gll(free_dfr=True)
+                elif parent.u_cp_solved:
+                    desc = _apply_co_first_restore()
+                else:
+                    desc = _apply_2gll(free_dfr=False)
 
         else:  # mutate_adjust
             field_name = self.rng.choice(("allowed_pre_adjust", "allowed_post_adjust"))
@@ -640,6 +853,7 @@ class EvolutionaryMutator:
             allowed_post_adjust,
             corner_co_multiset=corner_co_multiset,
             dfr_virtual_twist=dfr_virtual_twist,
+            u_cp_solved=u_cp_solved,
         )
         return MutationResult(spec=spec, op_name=chosen, description=desc)
 
@@ -723,7 +937,9 @@ class LLMBottleneckMutator:
                 f"worst-case MCC bottlenecks and recognition cost while targeting total alg count {budget_note}. "
                 "Prefer coupled phasing + relaxation mutations (e.g., pair a piece_separation like "
                 "[[\"UF\", \"UB\"]] or [[\"UF\", \"UB\"], [\"UL\", \"UR\"]] with relaxing a constrained slot piece, "
-                "keeping corner CO sum 0 mod 3 and the solved cube inside S_mid), slot-dual swaps "
+                "keeping corner CO sum 0 mod 3 and the solved cube inside S_mid), partial-CO / CP-first splits "
+                "(set orient_offset: null on 2-5 corners — never only 1 corner in isolation — optionally paired with "
+                "u_cp_solved: true and 2-gen [\"R\", \"U\"] Step 2 finishes such as 2GLL), slot-dual swaps "
                 "(DFR=solved/FR=any or pseudo-slot subset), and balanced Step 2 generator sets "
                 "such as [\"R\", \"U\", \"D\", \"L\"], [\"R\", \"U\", \"F\", \"L\"], or [\"R\", \"U\", \"D\", \"F\"]. "
                 "Return ONLY valid JSON matching the parent schema."
@@ -806,6 +1022,7 @@ class LLMBottleneckMutator:
                 candidate.allowed_post_adjust,
                 corner_co_multiset=candidate.corner_co_multiset,
                 dfr_virtual_twist=candidate.dfr_virtual_twist,
+                u_cp_solved=candidate.u_cp_solved,
             )
             return MutationResult(
                 spec=finalized,

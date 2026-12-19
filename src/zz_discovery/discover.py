@@ -126,6 +126,35 @@ def seed_dfr_slot_dual() -> IntermediateStateSpec:
     )
 
 
+def seed_partial_co_cp() -> IntermediateStateSpec:
+    """CP-first / 2GLL intermediate state (U-layer CP cyclic, FR+DFR solved, 4 U-corners CO=None).
+
+    Enumerates to 116 Step 1 (<R,U,D,F>) + 84 Step 2 (2-gen <R,U> 2GLL) = 200 algs
+    with 100% solve coverage and 0.309% Step 2 skip rate (4/1296).
+    """
+    pieces: dict[str, PieceSpec] = {}
+    for corner in ACTIVE_CORNERS:
+        if corner == "DFR":
+            pieces[corner] = PieceSpec(piece=corner, perm="solved", orient_offset=0)
+        else:
+            pieces[corner] = PieceSpec(piece=corner, perm="any", orient_offset=None)
+    for edge in ACTIVE_EDGES:
+        pieces[edge] = PieceSpec(
+            piece=edge,
+            perm=("solved" if edge == "FR" else "any"),
+            orient_offset=0,
+        )
+    return IntermediateStateSpec(
+        name="seed_partial_co_cp",
+        pieces=pieces,
+        step1_gens=_DEFAULT_GENS,
+        step2_gens=("R", "U"),
+        allowed_pre_adjust=_DEFAULT_ADJUST,
+        allowed_post_adjust=_DEFAULT_ADJUST,
+        u_cp_solved=True,
+    )
+
+
 def default_seeds() -> list[IntermediateStateSpec]:
     """Return the three built-in full-coverage <R,U,D,F> seed specs."""
     return [seed_vanilla_zz_ct(), seed_twisted_zz_ct(), seed_wv_pll()]
@@ -149,6 +178,7 @@ class DiscoveryConfig:
     resume_path: Path | None = None
     stepping_stone_max_algs: int | None = None
     include_slot_dual_seed: bool = False
+    include_cp_first_seed: bool = False
 
 
 @dataclass(frozen=True)
@@ -300,6 +330,8 @@ def run_discovery(
         seed_specs = list(seeds) if seeds is not None else default_seeds()
         if seeds is None and config.include_slot_dual_seed:
             seed_specs.append(seed_dfr_slot_dual())
+        if seeds is None and config.include_cp_first_seed:
+            seed_specs.append(seed_partial_co_cp())
         for spec in seed_specs:
             _evaluate_and_insert(spec, generation=0, parent_name=None, mutation_op="seed")
         if verbose:
@@ -383,6 +415,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-model", type=str, default=None)
     parser.add_argument("--stepping-stone-max-algs", type=int, default=None)
     parser.add_argument("--include-slot-dual-seed", action="store_true", default=False)
+    parser.add_argument("--include-cp-first-seed", action="store_true", default=False)
     return parser
 
 
@@ -404,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         llm_model=args.llm_model,
         stepping_stone_max_algs=args.stepping_stone_max_algs,
         include_slot_dual_seed=args.include_slot_dual_seed,
+        include_cp_first_seed=args.include_cp_first_seed,
     )
     archive, stats = run_discovery(config, verbose=True)
     print(

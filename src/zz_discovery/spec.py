@@ -49,7 +49,7 @@ class PieceSpec:
 
     piece: str
     perm: str = "any"
-    orient_offset: int = 0
+    orient_offset: int | None = 0
     subset: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -65,7 +65,10 @@ class PieceSpec:
         if self.perm not in PERM_MODES:
             raise ValueError(f"Invalid perm mode: {self.perm!r}")
 
-        if not _is_strict_int(self.orient_offset) or self.orient_offset not in valid_orients:
+        if self.orient_offset is not None and (
+            not _is_strict_int(self.orient_offset)
+            or self.orient_offset not in valid_orients
+        ):
             raise ValueError(
                 f"Invalid orient_offset {self.orient_offset!r} for piece {self.piece!r}"
             )
@@ -119,6 +122,7 @@ class IntermediateStateSpec:
     allowed_post_adjust: tuple[str, ...] = _DEFAULT_ADJUST
     corner_co_multiset: tuple[int, ...] | None = None
     dfr_virtual_twist: int = 0
+    u_cp_solved: bool = False
 
     def __post_init__(self) -> None:
         _validate_non_empty_str(self.name, "name")
@@ -150,6 +154,11 @@ class IntermediateStateSpec:
                 f"dfr_virtual_twist must be 0, 1, or 2, got {self.dfr_virtual_twist!r}"
             )
 
+        if not isinstance(self.u_cp_solved, bool):
+            raise ValueError(
+                f"u_cp_solved must be a bool, got {self.u_cp_solved!r}"
+            )
+
         if self.corner_co_multiset is not None:
             if not isinstance(self.corner_co_multiset, tuple) or len(self.corner_co_multiset) != 4:
                 raise ValueError("corner_co_multiset must be a tuple of 4 ints or None")
@@ -160,8 +169,18 @@ class IntermediateStateSpec:
                     )
             if self.corner_co_multiset != tuple(sorted(self.corner_co_multiset)):
                 raise ValueError("corner_co_multiset must be sorted in ascending order")
+            for u_corner in ("UFR", "UFL", "UBL", "UBR"):
+                if self.pieces[u_corner].orient_offset is None:
+                    raise ValueError(
+                        "corner_co_multiset cannot be combined with orient_offset=None "
+                        f"on U-layer corner {u_corner!r}"
+                    )
             dfr_spec = self.pieces["DFR"]
-            if dfr_spec.perm != "ignore" and self.dfr_virtual_twist == 0:
+            if (
+                dfr_spec.perm != "ignore"
+                and self.dfr_virtual_twist == 0
+                and dfr_spec.orient_offset is not None
+            ):
                 if (sum(self.corner_co_multiset) + dfr_spec.orient_offset) % 3 != 0:
                     raise ValueError(
                         "corner_co_multiset sum + DFR orient_offset must be 0 mod 3"
@@ -169,7 +188,11 @@ class IntermediateStateSpec:
 
     def non_zero_orient_offsets(self) -> int:
         """Return count of pieces with a non-zero orientation offset."""
-        count = sum(1 for spec in self.pieces.values() if spec.orient_offset != 0)
+        count = sum(
+            1
+            for spec in self.pieces.values()
+            if spec.orient_offset is not None and spec.orient_offset != 0
+        )
         if self.dfr_virtual_twist != 0:
             count += 1
         if self.corner_co_multiset is not None and all(
@@ -193,6 +216,8 @@ class IntermediateStateSpec:
             payload["corner_co_multiset"] = list(self.corner_co_multiset)
         if self.dfr_virtual_twist != 0:
             payload["dfr_virtual_twist"] = self.dfr_virtual_twist
+        if self.u_cp_solved:
+            payload["u_cp_solved"] = True
         return payload
 
     @classmethod
@@ -227,6 +252,7 @@ class IntermediateStateSpec:
             raise ValueError("corner_co_multiset must be a list/tuple of 4 ints or None")
 
         dfr_virtual_twist = data.get("dfr_virtual_twist", 0)
+        u_cp_solved = data.get("u_cp_solved", False)
 
         return cls(
             name=data["name"],
@@ -242,6 +268,7 @@ class IntermediateStateSpec:
             ),
             corner_co_multiset=corner_co_multiset,
             dfr_virtual_twist=dfr_virtual_twist,
+            u_cp_solved=u_cp_solved,
         )
 
 
