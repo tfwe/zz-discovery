@@ -50,6 +50,11 @@ __all__ = [
     "verify_baseline_ordering",
     "SolverBridge",
     "find_solver_binary",
+    "MapElitesArchive",
+    "EvolutionaryMutator",
+    "LLMBottleneckMutator",
+    "DiscoveryConfig",
+    "run_discovery",
 ]
 
 
@@ -62,4 +67,16 @@ def __getattr__(name: str) -> object:
         from . import solver_bridge
 
         return getattr(solver_bridge, name)
+    if name == "MapElitesArchive":
+        from . import archive
+
+        return archive.MapElitesArchive
+    if name in ("EvolutionaryMutator", "LLMBottleneckMutator"):
+        from . import mutator
+
+        return getattr(mutator, name)
+    if name in ("DiscoveryConfig", "run_discovery"):
+        from . import discover
+
+        return getattr(discover, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
