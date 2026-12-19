@@ -119,3 +119,19 @@ PYTHONPATH=src python3 -m zz_discovery.discover \
 ```bash
 ./scripts/check.sh
 ```
+
+<!-- zz-discovery-results:start -->
+## Discovery Results (M1–M7)
+
+![M1–M7 uncapped benchmark comparison](docs/assets/m7_benchmark.png)
+
+| Method | Algs | Skip | E[MCC] | Rec | Total J |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Twisted ZZ-CT (baseline) | 197 | 0.28% | 24.73 | 2.40 | 28.73 |
+| Vanilla ZZ-CT (baseline) | 197 | 0.28% | 24.68 | 1.95 | 28.23 |
+| `cand_g25` (Evolved ZZ-CT) | 197 | 0.28% | 24.50 | 1.95 | 28.05 |
+| **`cand_g7` (LS-CP + 2GLL, #1 ≤220)** | **200** | **0.31%** | **24.23** | **1.95** | **27.78** |
+| `cand_g8` (Twisted-DFR 2GLL, stepping stone) | 292 | 0.10% | **23.64** | 2.10 | 31.94 (27.34 raw) |
+
+See **[RESULTS.md](RESULTS.md)** for Conrad Rider VisualCube `S_mid` checkpoint diagrams, real solved Step 1 / Step 2 algorithm demos, and interactive `alg.cubing.net` 3D links.
+<!-- zz-discovery-results:end -->
