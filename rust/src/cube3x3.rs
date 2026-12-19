@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use crate::cube::{Cube5c5e, Move};
+use crate::cube::{Cube5c5e, Move, SearchMove};
 
 /// Quarter-turn clockwise corner transitions `(dst, src, delta)` matching `Cube5c5e`:
 ///   next_cp[dst] = cp[src]
@@ -252,9 +252,18 @@ impl Cube3x3 {
 
     pub fn apply_alg(&self, alg: &str) -> Result<Self, String> {
         let mut state = *self;
+        let mut x_rot = 0u8;
         for token in alg.split_ascii_whitespace() {
-            let mv = Move::from_str(token)?;
-            state = state.apply_move(mv);
+            let sm = SearchMove::from_str(token)?;
+            let (fixed_mv, next_rot) = sm.forward_fixed(x_rot);
+            state = state.apply_move(fixed_mv);
+            x_rot = next_rot;
+        }
+        if x_rot != 0 {
+            return Err(format!(
+                "Unbalanced wide r rotation in alg (net x_rot={})",
+                x_rot
+            ));
         }
         Ok(state)
     }

@@ -3,11 +3,12 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::cube::{
-    corner_fwd_tables, edge_fwd_tables, Cube5c5e, Move, EO_STATE_COUNT, FULL_SPACE_SIZE,
+    corner_fwd_tables, edge_fwd_tables, Cube5c5e, Move, SearchMove, EO_STATE_COUNT,
+    FULL_SPACE_SIZE,
 };
 use crate::cube3x3::Cube3x3;
 use crate::enumerator::enumerate_spec;
-use crate::solver3x3::solve_step_3x3;
+use crate::solver3x3::{solve_step_3x3, solve_step_3x3_search};
 use crate::spec::{CompiledSpec, IntermediateStateSpec};
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -122,6 +123,46 @@ pub fn parse_generators(gens: &[String]) -> Result<Vec<Move>, String> {
             moves.push(Move::ALL[face_idx * 3]);
             moves.push(Move::ALL[face_idx * 3 + 1]);
             moves.push(Move::ALL[face_idx * 3 + 2]);
+        }
+    }
+    if moves.is_empty() {
+        return Err("Generator list must not be empty".to_string());
+    }
+    Ok(moves)
+}
+
+/// Parse face generator strings including wide `"r"` (e.g. `["R", "U", "D", "r"]`).
+pub fn parse_search_generators(gens: &[String]) -> Result<Vec<SearchMove>, String> {
+    let mut seen_outer = [false; 6];
+    let mut seen_r_wide = false;
+    let mut moves = Vec::new();
+    for g in gens {
+        match g.as_str() {
+            "r" => {
+                if !seen_r_wide {
+                    seen_r_wide = true;
+                    moves.push(SearchMove::RWide);
+                    moves.push(SearchMove::RWidePrime);
+                    moves.push(SearchMove::RWide2);
+                }
+            }
+            other => {
+                let face_idx = match other {
+                    "U" => 0,
+                    "D" => 1,
+                    "R" => 2,
+                    "L" => 3,
+                    "F" => 4,
+                    "B" => 5,
+                    bad => return Err(format!("Unsupported generator face: {:?}", bad)),
+                };
+                if !seen_outer[face_idx] {
+                    seen_outer[face_idx] = true;
+                    moves.push(SearchMove::Outer(Move::ALL[face_idx * 3]));
+                    moves.push(SearchMove::Outer(Move::ALL[face_idx * 3 + 1]));
+                    moves.push(SearchMove::Outer(Move::ALL[face_idx * 3 + 2]));
+                }
+            }
         }
     }
     if moves.is_empty() {
@@ -1576,8 +1617,24 @@ pub fn solve_spec(
     }
 
     let compiled: CompiledSpec = spec.compile()?;
-    let step1_moves = parse_generators(&spec.step1_gens)?;
-    let step2_moves = parse_generators(&spec.step2_gens)?;
+    let step1_moves = parse_search_generators(&spec.step1_gens)?;
+    let step2_moves = parse_search_generators(&spec.step2_gens)?;
+    let step1_outer: Vec<Move> = step1_moves
+        .iter()
+        .filter_map(|m| match *m {
+            SearchMove::Outer(om) => Some(om),
+            _ => None,
+        })
+        .collect();
+    let step2_outer: Vec<Move> = step2_moves
+        .iter()
+        .filter_map(|m| match *m {
+            SearchMove::Outer(om) => Some(om),
+            _ => None,
+        })
+        .collect();
+    let step1_has_r = step1_moves.iter().any(|m| m.face_index() == 6);
+    let step2_has_r = step2_moves.iter().any(|m| m.face_index() == 6);
     let limit1 = max_cases_per_step
         .unwrap_or(enum_res.step1_cases.len())
         .min(enum_res.step1_cases.len());
@@ -1595,7 +1652,7 @@ pub fn solve_spec(
         }
         let is_s1_target = |s: &Cube5c5e| s.is_eo_f2l_minus_1() && compiled.matches(s);
         let cases1 = &enum_res.step1_cases[..limit1];
-        let mut solved_algs = solve_step_3x3(cases1, &s1_targets, &step1_moves, cfg);
+        let mut solved_algs = solve_step_3x3_search(cases1, &s1_targets, &step1_moves, cfg);
 
         let mut unsolved_idx: Vec<usize> = Vec::new();
         for (i, algs) in solved_algs.iter().enumerate() {
@@ -1604,7 +1661,43 @@ pub fn solve_spec(
             }
         }
 
-        if !unsolved_idx.is_empty() && has_full_rud(&step1_moves) && step1_moves.len() > 9 {
+        if !unsolved_idx.is_empty()
+            && step1_has_r
+            && has_full_rud(&step1_outer)
+            && step1_moves.len() > 12
+        {
+            let rudr_moves =
+                parse_search_generators(&["R".into(), "U".into(), "D".into(), "r".into()])?;
+            let rudr_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases1[i].clone()).collect();
+            let rudr_algs = solve_step_3x3_search(&rudr_cases, &s1_targets, &rudr_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rudr_algs[k].is_empty() {
+                    solved_algs[i] = rudr_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty()
+            && has_full_rud(&step1_outer)
+            && step1_outer.iter().any(|m| m.face_index() == 4)
+            && step1_moves.len() > 12
+        {
+            let rudf_moves =
+                parse_generators(&["R".into(), "U".into(), "D".into(), "F".into()])?;
+            let rudf_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases1[i].clone()).collect();
+            let rudf_algs = solve_step_3x3(&rudf_cases, &s1_targets, &rudf_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rudf_algs[k].is_empty() {
+                    solved_algs[i] = rudf_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty() && has_full_rud(&step1_outer) && step1_moves.len() > 9 {
             let rud_moves = parse_generators(&["R".into(), "U".into(), "D".into()])?;
             let rud_cases: Vec<crate::enumerator::CanonicalCase> =
                 unsolved_idx.iter().map(|&i| cases1[i].clone()).collect();
@@ -1617,12 +1710,12 @@ pub fn solve_spec(
             unsolved_idx.retain(|&i| solved_algs[i].is_empty());
         }
 
-        if !unsolved_idx.is_empty() {
+        if !unsolved_idx.is_empty() && !step1_outer.is_empty() {
             let unsolved_states: Vec<Cube5c5e> = unsolved_idx
                 .iter()
                 .map(|&i| cases1[i].state)
                 .collect();
-            let macro_bfs = MacroBfsTable::build(&s1_targets, &step1_moves, &unsolved_states);
+            let macro_bfs = MacroBfsTable::build(&s1_targets, &step1_outer, &unsolved_states);
             for &i in &unsolved_idx {
                 let state = cases1[i].state;
                 let fallback = macro_bfs.extract_macro_algs(state, cfg, &is_s1_target);
@@ -1669,7 +1762,7 @@ pub fn solve_spec(
         let target_set: HashSet<Cube5c5e> = s2_targets.iter().copied().collect();
         let is_s2_target = |s: &Cube5c5e| target_set.contains(s);
         let cases2 = &enum_res.step2_cases[..limit2];
-        let mut solved_algs = solve_step_3x3(cases2, &s2_targets, &step2_moves, cfg);
+        let mut solved_algs = solve_step_3x3_search(cases2, &s2_targets, &step2_moves, cfg);
 
         let mut unsolved_idx: Vec<usize> = Vec::new();
         for (i, algs) in solved_algs.iter().enumerate() {
@@ -1678,7 +1771,43 @@ pub fn solve_spec(
             }
         }
 
-        if !unsolved_idx.is_empty() && has_full_rud(&step2_moves) && step2_moves.len() > 9 {
+        if !unsolved_idx.is_empty()
+            && step2_has_r
+            && has_full_rud(&step2_outer)
+            && step2_moves.len() > 12
+        {
+            let rudr_moves =
+                parse_search_generators(&["R".into(), "U".into(), "D".into(), "r".into()])?;
+            let rudr_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases2[i].clone()).collect();
+            let rudr_algs = solve_step_3x3_search(&rudr_cases, &s2_targets, &rudr_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rudr_algs[k].is_empty() {
+                    solved_algs[i] = rudr_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty()
+            && has_full_rud(&step2_outer)
+            && step2_outer.iter().any(|m| m.face_index() == 4)
+            && step2_moves.len() > 12
+        {
+            let rudf_moves =
+                parse_generators(&["R".into(), "U".into(), "D".into(), "F".into()])?;
+            let rudf_cases: Vec<crate::enumerator::CanonicalCase> =
+                unsolved_idx.iter().map(|&i| cases2[i].clone()).collect();
+            let rudf_algs = solve_step_3x3(&rudf_cases, &s2_targets, &rudf_moves, cfg);
+            for (k, &i) in unsolved_idx.iter().enumerate() {
+                if !rudf_algs[k].is_empty() {
+                    solved_algs[i] = rudf_algs[k].clone();
+                }
+            }
+            unsolved_idx.retain(|&i| solved_algs[i].is_empty());
+        }
+
+        if !unsolved_idx.is_empty() && has_full_rud(&step2_outer) && step2_moves.len() > 9 {
             let rud_moves = parse_generators(&["R".into(), "U".into(), "D".into()])?;
             let rud_cases: Vec<crate::enumerator::CanonicalCase> =
                 unsolved_idx.iter().map(|&i| cases2[i].clone()).collect();
@@ -1691,12 +1820,12 @@ pub fn solve_spec(
             unsolved_idx.retain(|&i| solved_algs[i].is_empty());
         }
 
-        if !unsolved_idx.is_empty() {
+        if !unsolved_idx.is_empty() && !step2_outer.is_empty() {
             let unsolved_states: Vec<Cube5c5e> = unsolved_idx
                 .iter()
                 .map(|&i| cases2[i].state)
                 .collect();
-            let macro_bfs = MacroBfsTable::build(&s2_targets, &step2_moves, &unsolved_states);
+            let macro_bfs = MacroBfsTable::build(&s2_targets, &step2_outer, &unsolved_states);
             for &i in &unsolved_idx {
                 let state = cases2[i].state;
                 let fallback = macro_bfs.extract_macro_algs(state, cfg, &is_s2_target);

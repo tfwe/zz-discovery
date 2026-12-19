@@ -6,6 +6,13 @@ from dataclasses import dataclass
 import re
 
 _MOVE_RE = re.compile(r"^[RUFDLB](?:['2])?$")
+_ALG_MOVE_RE = re.compile(r"^[RUFDLBr](?:['2])?$")
+_X_ROT_FACE_MAP: tuple[dict[str, str], ...] = (
+    {"U": "U", "D": "D", "R": "R", "L": "L", "F": "F", "B": "B"},
+    {"U": "F", "D": "B", "R": "R", "L": "L", "F": "D", "B": "U"},
+    {"U": "D", "D": "U", "R": "R", "L": "L", "F": "B", "B": "F"},
+    {"U": "B", "D": "F", "R": "R", "L": "L", "F": "U", "B": "D"},
+)
 
 CORNER_STICKERS: tuple[tuple[str, str, str], ...] = (
     ("U", "R", "F"),  # 0: UFR
@@ -88,7 +95,7 @@ def inverse_alg(alg: str) -> str:
         return ""
     inverted: list[str] = []
     for token in reversed(tokens):
-        if not _MOVE_RE.fullmatch(token):
+        if not _ALG_MOVE_RE.fullmatch(token):
             raise ValueError(f"Invalid move token: {token!r}")
         face = token[0]
         mod = token[1:]
@@ -172,10 +179,22 @@ class Cube5c5e:
         )
 
     def apply_alg(self, alg: str) -> Cube5c5e:
-        """Apply a whitespace-separated algorithm string sequentially."""
+        """Apply a whitespace-separated algorithm string (supports outer faces and balanced wide r)."""
         state = self
+        x_rot = 0
         for token in alg.split():
-            state = state.apply_move(token)
+            if not _ALG_MOVE_RE.fullmatch(token):
+                raise ValueError(f"Invalid move token: {token!r}")
+            face = token[0]
+            mod = token[1:]
+            if face == "r":
+                state = state.apply_move(f"L{mod}")
+                x_rot = (x_rot + _MODIFIER_TURNS[mod]) & 3
+            else:
+                mapped = _X_ROT_FACE_MAP[x_rot][face]
+                state = state.apply_move(f"{mapped}{mod}")
+        if x_rot != 0:
+            raise ValueError(f"Unbalanced wide r rotation in alg (net x_rot={x_rot})")
         return state
 
     @staticmethod

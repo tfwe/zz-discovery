@@ -175,6 +175,133 @@ impl Move {
     }
 }
 
+/// Map an outer-face index (0=U, 1=D, 2=R, 3=L, 4=F, 5=B) through `x_rot` (0..4)
+/// cumulative `x` rotations so a user move on face `f` after `x_rot` wide-r moves
+/// acts on fixed-center face `map_face_x(f, x_rot)`.
+#[inline]
+pub const fn map_face_x(face_idx: u8, x_rot: u8) -> u8 {
+    // Cycle: U(0) -> F(4) -> D(1) -> B(5) -> U(0); R(2), L(3) fixed.
+    const TABLE: [[u8; 6]; 4] = [
+        [0, 1, 2, 3, 4, 5],
+        [4, 5, 2, 3, 1, 0],
+        [1, 0, 2, 3, 5, 4],
+        [5, 4, 2, 3, 0, 1],
+    ];
+    TABLE[(x_rot & 3) as usize][face_idx as usize]
+}
+
+#[inline]
+pub fn map_move_x(mv: Move, x_rot: u8) -> Move {
+    let new_face = map_face_x(mv.face_index(), x_rot) as usize;
+    let mod_idx = mv.index() % 3;
+    Move::ALL[new_face * 3 + mod_idx]
+}
+
+/// A search/algorithm move: either one of the 18 outer-face HTM moves (0..18)
+/// or wide `r` moves `r` (18), `r'` (19), `r2` (20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SearchMove {
+    Outer(Move),
+    RWide,
+    RWidePrime,
+    RWide2,
+}
+
+impl SearchMove {
+    pub const ALL: [SearchMove; 21] = [
+        SearchMove::Outer(Move::U),
+        SearchMove::Outer(Move::UPrime),
+        SearchMove::Outer(Move::U2),
+        SearchMove::Outer(Move::D),
+        SearchMove::Outer(Move::DPrime),
+        SearchMove::Outer(Move::D2),
+        SearchMove::Outer(Move::R),
+        SearchMove::Outer(Move::RPrime),
+        SearchMove::Outer(Move::R2),
+        SearchMove::Outer(Move::L),
+        SearchMove::Outer(Move::LPrime),
+        SearchMove::Outer(Move::L2),
+        SearchMove::Outer(Move::F),
+        SearchMove::Outer(Move::FPrime),
+        SearchMove::Outer(Move::F2),
+        SearchMove::Outer(Move::B),
+        SearchMove::Outer(Move::BPrime),
+        SearchMove::Outer(Move::B2),
+        SearchMove::RWide,
+        SearchMove::RWidePrime,
+        SearchMove::RWide2,
+    ];
+
+    pub fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "r" => Ok(SearchMove::RWide),
+            "r'" => Ok(SearchMove::RWidePrime),
+            "r2" => Ok(SearchMove::RWide2),
+            other => Move::from_str(other).map(SearchMove::Outer),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SearchMove::Outer(m) => m.as_str(),
+            SearchMove::RWide => "r",
+            SearchMove::RWidePrime => "r'",
+            SearchMove::RWide2 => "r2",
+        }
+    }
+
+    #[inline]
+    pub fn index(&self) -> usize {
+        match self {
+            SearchMove::Outer(m) => m.index(),
+            SearchMove::RWide => 18,
+            SearchMove::RWidePrime => 19,
+            SearchMove::RWide2 => 20,
+        }
+    }
+
+    /// Group index: 0..6 for outer faces (U,D,R,L,F,B), 6 for wide `r`.
+    #[inline]
+    pub fn face_index(&self) -> u8 {
+        match self {
+            SearchMove::Outer(m) => m.face_index(),
+            SearchMove::RWide | SearchMove::RWidePrime | SearchMove::RWide2 => 6,
+        }
+    }
+
+    #[inline]
+    pub fn turns(&self) -> u8 {
+        match self {
+            SearchMove::Outer(m) => m.turns(),
+            SearchMove::RWide => 1,
+            SearchMove::RWidePrime => 3,
+            SearchMove::RWide2 => 2,
+        }
+    }
+
+    /// Forward fixed-center outer move and resulting `x_rot` from `x_rot`.
+    #[inline]
+    pub fn forward_fixed(&self, x_rot: u8) -> (Move, u8) {
+        match self {
+            SearchMove::Outer(m) => (map_move_x(*m, x_rot), x_rot),
+            SearchMove::RWide => (Move::L, (x_rot + 1) & 3),
+            SearchMove::RWidePrime => (Move::LPrime, (x_rot + 3) & 3),
+            SearchMove::RWide2 => (Move::L2, (x_rot + 2) & 3),
+        }
+    }
+
+    /// Backward fixed-center inverse outer move and previous `x_rot` from `x_rot_after`.
+    #[inline]
+    pub fn backward_fixed(&self, x_rot_after: u8) -> (Move, u8) {
+        match self {
+            SearchMove::Outer(m) => (map_move_x(*m, x_rot_after).inverse(), x_rot_after),
+            SearchMove::RWide => (Move::LPrime, (x_rot_after + 3) & 3),
+            SearchMove::RWidePrime => (Move::L, (x_rot_after + 1) & 3),
+            SearchMove::RWide2 => (Move::L2, (x_rot_after + 2) & 3),
+        }
+    }
+}
+
 /// Full 8-corner / 12-edge cube state backing the 5c/5e active projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cube5c5e {
@@ -353,9 +480,18 @@ impl Cube5c5e {
 
     pub fn apply_alg(&self, alg: &str) -> Result<Self, String> {
         let mut state = *self;
+        let mut x_rot = 0u8;
         for token in alg.split_ascii_whitespace() {
-            let mv = Move::from_str(token)?;
-            state = state.apply_move(mv);
+            let sm = SearchMove::from_str(token)?;
+            let (fixed_mv, next_rot) = sm.forward_fixed(x_rot);
+            state = state.apply_move(fixed_mv);
+            x_rot = next_rot;
+        }
+        if x_rot != 0 {
+            return Err(format!(
+                "Unbalanced wide r rotation in alg (net x_rot={})",
+                x_rot
+            ));
         }
         Ok(state)
     }
