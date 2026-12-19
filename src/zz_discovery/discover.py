@@ -21,11 +21,11 @@ from .spec import (
 )
 
 _DEFAULT_ADJUST: tuple[str, ...] = ("", "U", "U'", "U2")
-_EO_GENS: tuple[str, ...] = ("R", "U", "D")
+_DEFAULT_GENS: tuple[str, ...] = ("R", "U", "D", "F")
 
 
 def seed_vanilla_zz_ct() -> IntermediateStateSpec:
-    """Vanilla ZZ-CT intermediate state (FR solved, all CO=0, <R,U,D>)."""
+    """Vanilla ZZ-CT intermediate state (FR solved, all CO=0, <R,U,D,F>)."""
     pieces: dict[str, PieceSpec] = {
         corner: PieceSpec(piece=corner, perm="any", orient_offset=0)
         for corner in ACTIVE_CORNERS
@@ -39,15 +39,15 @@ def seed_vanilla_zz_ct() -> IntermediateStateSpec:
     return IntermediateStateSpec(
         name="seed_vanilla_zz_ct",
         pieces=pieces,
-        step1_gens=_EO_GENS,
-        step2_gens=_EO_GENS,
+        step1_gens=_DEFAULT_GENS,
+        step2_gens=_DEFAULT_GENS,
         allowed_pre_adjust=_DEFAULT_ADJUST,
         allowed_post_adjust=_DEFAULT_ADJUST,
     )
 
 
 def seed_twisted_zz_ct() -> IntermediateStateSpec:
-    """Twisted ZZ-CT state (DFR=2 CCW, LL corners=1 CW, sum=0 mod 3, <R,U,D>)."""
+    """Twisted ZZ-CT state (DFR=2 CCW, LL corners=1 CW, sum=0 mod 3, <R,U,D,F>)."""
     pieces: dict[str, PieceSpec] = {}
     for corner in ACTIVE_CORNERS:
         offset = 2 if corner == "DFR" else 1
@@ -61,37 +61,37 @@ def seed_twisted_zz_ct() -> IntermediateStateSpec:
     return IntermediateStateSpec(
         name="seed_twisted_zz_ct",
         pieces=pieces,
-        step1_gens=_EO_GENS,
-        step2_gens=_EO_GENS,
+        step1_gens=_DEFAULT_GENS,
+        step2_gens=_DEFAULT_GENS,
         allowed_pre_adjust=_DEFAULT_ADJUST,
         allowed_post_adjust=_DEFAULT_ADJUST,
     )
 
 
 def seed_wv_pll() -> IntermediateStateSpec:
-    """WV/PLL-style state (FR solved, U-layer CO=0, DFR ignored, <R,U,D>)."""
+    """Corner-first variant seed (DFR solved, FR any, all CO=0, <R,U,D,F>, 197 algs)."""
     pieces: dict[str, PieceSpec] = {}
     for corner in ACTIVE_CORNERS:
-        perm = "ignore" if corner == "DFR" else "any"
+        perm = "solved" if corner == "DFR" else "any"
         pieces[corner] = PieceSpec(piece=corner, perm=perm, orient_offset=0)
     for edge in ACTIVE_EDGES:
         pieces[edge] = PieceSpec(
             piece=edge,
-            perm=("solved" if edge == "FR" else "any"),
+            perm="any",
             orient_offset=0,
         )
     return IntermediateStateSpec(
         name="seed_wv_pll",
         pieces=pieces,
-        step1_gens=_EO_GENS,
-        step2_gens=_EO_GENS,
+        step1_gens=_DEFAULT_GENS,
+        step2_gens=_DEFAULT_GENS,
         allowed_pre_adjust=_DEFAULT_ADJUST,
         allowed_post_adjust=_DEFAULT_ADJUST,
     )
 
 
 def default_seeds() -> list[IntermediateStateSpec]:
-    """Return the three built-in full-coverage EO-preserving seed specs."""
+    """Return the three built-in full-coverage <R,U,D,F> seed specs."""
     return [seed_vanilla_zz_ct(), seed_twisted_zz_ct(), seed_wv_pll()]
 
 

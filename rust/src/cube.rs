@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 pub const EO_STATE_COUNT: usize = 583_200;
+pub const FULL_SPACE_SIZE: usize = 9_331_200; // 583_200 * 16
 pub const CORNER_RANK_COUNT: usize = 9_720;
 pub const EDGE_RANK_COUNT: usize = 1_920;
 
@@ -359,14 +360,91 @@ impl Cube5c5e {
         Ok(state)
     }
 
-    /// Exact EO-preserving rank in `0..583_200`.
-    /// Requires `is_eo_f2l_minus_1()` (all active pieces in 0..5, EO=0, F2L-1 solved).
-    pub fn rank_eo(&self) -> u32 {
-        debug_assert!(self.is_eo_f2l_minus_1());
+    /// Corner-perm + corner-orient + parity-matched edge-perm index in `0..583_200`,
+    /// ignoring edge orientation bits.
+    #[inline]
+    pub fn rank_eo_ignore_eo(&self) -> u32 {
+        debug_assert!(self.is_f2l_minus_1_solved());
         let cp_rank = lehmer_rank_5(&self.active_cp());
         let co_rank = encode_co_4(&self.co);
         let ep_rank = lehmer_rank_5(&self.active_ep()) / 2;
         (cp_rank * 81 + co_rank) * 60 + ep_rank
+    }
+
+    /// Exact EO-preserving rank in `0..583_200`.
+    /// Requires `is_eo_f2l_minus_1()` (all active pieces in 0..5, EO=0, F2L-1 solved).
+    pub fn rank_eo(&self) -> u32 {
+        debug_assert!(self.is_eo_f2l_minus_1());
+        self.rank_eo_ignore_eo()
+    }
+
+    /// Exact full-space 5c/5e rank in `0..9_331_200` (`583_200 * 16`).
+    /// Requires `is_f2l_minus_1_solved()` (active pieces in 0..5, even EO parity).
+    pub fn rank_full(&self) -> u32 {
+        debug_assert!(self.is_f2l_minus_1_solved());
+        let eo_idx = ((self.eo[0] as u32) << 3)
+            | ((self.eo[1] as u32) << 2)
+            | ((self.eo[2] as u32) << 1)
+            | (self.eo[3] as u32);
+        self.rank_eo_ignore_eo() * 16 + eo_idx
+    }
+
+    /// Exact inverse of `rank_full` for `idx in 0..9_331_200`.
+    pub fn unrank_full(idx: u32) -> Self {
+        debug_assert!((idx as usize) < FULL_SPACE_SIZE);
+        let eo_idx = idx & 15;
+        let eo_base = idx >> 4;
+        let mut s = Self::unrank_eo(eo_base);
+        s.eo[0] = ((eo_idx >> 3) & 1) as u8;
+        s.eo[1] = ((eo_idx >> 2) & 1) as u8;
+        s.eo[2] = ((eo_idx >> 1) & 1) as u8;
+        s.eo[3] = (eo_idx & 1) as u8;
+        s.eo[4] = (s.eo[0] ^ s.eo[1] ^ s.eo[2] ^ s.eo[3]) & 1;
+        s
+    }
+
+    /// Lossless 100-bit packing of the full 8-corner / 12-edge cube state.
+    /// Layout: cp[0..8] (3b each, bits 0..24), co[0..8] (2b each, bits 24..40),
+    /// ep[0..12] (4b each, bits 40..88), eo[0..12] (1b each, bits 88..100).
+    /// Top 28 bits are always zero so `u128::MAX` is a guaranteed empty sentinel.
+    #[inline]
+    pub fn pack_u128(&self) -> u128 {
+        let mut bits: u128 = 0;
+        for i in 0..8 {
+            bits |= (self.cp[i] as u128) << (i * 3);
+        }
+        for i in 0..8 {
+            bits |= (self.co[i] as u128) << (24 + i * 2);
+        }
+        for i in 0..12 {
+            bits |= (self.ep[i] as u128) << (40 + i * 4);
+        }
+        for i in 0..12 {
+            bits |= (self.eo[i] as u128) << (88 + i);
+        }
+        bits
+    }
+
+    /// Exact inverse of `pack_u128`.
+    #[inline]
+    pub fn unpack_u128(packed: u128) -> Self {
+        let mut cp = [0u8; 8];
+        let mut co = [0u8; 8];
+        let mut ep = [0u8; 12];
+        let mut eo = [0u8; 12];
+        for i in 0..8 {
+            cp[i] = ((packed >> (i * 3)) & 0b111) as u8;
+        }
+        for i in 0..8 {
+            co[i] = ((packed >> (24 + i * 2)) & 0b11) as u8;
+        }
+        for i in 0..12 {
+            ep[i] = ((packed >> (40 + i * 4)) & 0b1111) as u8;
+        }
+        for i in 0..12 {
+            eo[i] = ((packed >> (88 + i)) & 0b1) as u8;
+        }
+        Cube5c5e { cp, co, ep, eo }
     }
 
     /// Exact inverse of `rank_eo` for `idx in 0..583_200`.
@@ -603,5 +681,85 @@ mod tests {
         assert!(!s.is_eo_f2l_minus_1());
         assert!((s.rank_corners() as usize) < CORNER_RANK_COUNT);
         assert!((s.rank_edges() as usize) < EDGE_RANK_COUNT);
+    }
+
+    #[test]
+    fn rank_unrank_full_round_trip_over_2000_states() {
+        let mut indices: Vec<u32> = (0..FULL_SPACE_SIZE as u32).step_by(4099).collect();
+        for &edge_case in &[0u32, 1, 15, 16, 17, 959, 960, (FULL_SPACE_SIZE - 1) as u32] {
+            indices.push(edge_case);
+        }
+        assert!(indices.len() > 2000);
+
+        for idx in indices {
+            let s = Cube5c5e::unrank_full(idx);
+            assert!(s.is_f2l_minus_1_solved(), "idx={} not F2L-1 solved", idx);
+            let eo_parity = (s.eo[0] ^ s.eo[1] ^ s.eo[2] ^ s.eo[3] ^ s.eo[4]) & 1;
+            assert_eq!(eo_parity, 0, "idx={} odd EO parity", idx);
+            assert_eq!(s.rank_full(), idx, "round-trip mismatch at idx={}", idx);
+        }
+    }
+
+    #[test]
+    fn rank_full_matches_reachable_non_eo_states() {
+        let base_algs = [
+            "F R U R' U' F'",
+            "F U R U' R' F'",
+            "R U R' U' R' F R F'",
+            "F R U' R' U' R U R' F'",
+            "R U R' U R U2 R'",
+            "R' D' R U R' D R U'",
+            "U",
+            "U'",
+            "U2",
+        ];
+        let mut visited: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut frontier: Vec<Cube5c5e> = vec![Cube5c5e::solved()];
+        let mut non_eo_count = 0usize;
+
+        while let Some(cur) = frontier.pop() {
+            if visited.len() >= 2500 {
+                break;
+            }
+            for alg in &base_algs {
+                let next = cur.apply_alg(alg).unwrap();
+                assert!(next.is_f2l_minus_1_solved(), "alg {} broke F2L-1", alg);
+                let r = next.rank_full();
+                assert!((r as usize) < FULL_SPACE_SIZE);
+                assert_eq!(Cube5c5e::unrank_full(r), next);
+                if visited.insert(r) {
+                    if !next.is_eo_f2l_minus_1() {
+                        non_eo_count += 1;
+                    }
+                    frontier.push(next);
+                }
+            }
+        }
+        assert!(visited.len() >= 2000, "only reached {} states", visited.len());
+        assert!(non_eo_count >= 1000, "only reached {} non-EO states", non_eo_count);
+    }
+
+    #[test]
+    fn pack_unpack_u128_round_trip_full_cube() {
+        let solved = Cube5c5e::solved();
+        assert_eq!(Cube5c5e::unpack_u128(solved.pack_u128()), solved);
+        assert_ne!(solved.pack_u128(), u128::MAX);
+
+        let scrambles = [
+            "R",
+            "D",
+            "F",
+            "L",
+            "B",
+            "R U D' F2 L' B R2 U' F",
+            "F' R2 D B2 L U' R F D2",
+            "D2 L' B R' F U2 D' R B'",
+        ];
+        for sc in &scrambles {
+            let s = solved.apply_alg(sc).unwrap();
+            let p = s.pack_u128();
+            assert_eq!(p >> 100, 0, "top 28 bits must be zero");
+            assert_eq!(Cube5c5e::unpack_u128(p), s, "round-trip failed for {}", sc);
+        }
     }
 }

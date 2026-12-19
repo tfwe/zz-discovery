@@ -42,7 +42,7 @@ The calibration suite models 4 baseline families across 5 configurations:
 
 ### Building the Solver
 
-The Rust crate lives at the repository root (`Cargo.toml`, `rust/src/`) with `serde` and `serde_json` as its only dependencies:
+The Rust crate lives at the repository root (`Cargo.toml`, `rust/src/`) with `serde` and `serde_json` as its only dependencies, exposing exact full-space 5c/5e ranking (`FULL_SPACE_SIZE = 9_331_200`, `rank_full` / `unrank_full`) and lossless 100-bit `u128` state packing (`pack_u128` / `unpack_u128`):
 
 ```bash
 cargo build --release
@@ -58,7 +58,7 @@ cargo build --release
   ```bash
   ./target/release/zz-solver enumerate < req.json
   ```
-- `solve`: enumerates and runs the deterministic top-k solver (EO-preserving projected BFS+IDA* for `{U, D, R, L}` subsets, or non-EO split-table IDA* when `F`/`B` are present), independently verifying every returned algorithm.
+- `solve`: enumerates and runs the hybrid deterministic top-k solver: fast Bidirectional Meet-in-the-Middle IDA* (`Corner5Table`/`Corner4Table` + `Edge5PermTable`/`Edge4EoTable` PDBs and lossless `u128` backward horizon table) paired with a flat `583_200`-byte (EO) / `9_331_200`-byte (9.3 MB full-space non-EO via `rank_full`/`unrank_full`) multi-source trigger BFS with HTM move cancellation, achieving `100%` `<R, U, D>` and `<R, U, D, F>` coverage with every returned algorithm independently verified.
   ```bash
   ./target/release/zz-solver solve < req.json
   ```
@@ -81,16 +81,16 @@ report = bridge.solve_and_evaluate(method_spec, hard_alg_budget=220, top_k=3)
 - `archive.py`: 2D MAP-Elites archive (`ArchiveConfig`, `ArchiveEntry`, `MapElitesArchive`) over `(n_algs, skip_rate)` with strict solve-coverage rejection, Pareto frontier computation, JSON checkpoint/resume, and Markdown table rendering.
 - `mutator.py`: `EvolutionaryMutator` (6 valid cubing operators: `twist_corner_offset`, `flip_edge_offset`, `toggle_piece_perm`, `mutate_gens`, `mutate_piece_separation`, `mutate_adjust`) and `LLMBottleneckMutator` (OpenAI-compatible stdlib `urllib.request` client with graceful evolutionary fallback).
 - `solver_bridge.py`: Adds `canonical_spec_hash`, `SolveEvaluationResult`, in-memory enum/solve caching, and `SolverBridge.evaluate_candidate()` with fail-closed `min_required_coverage` guarding.
-- `discover.py`: Full-coverage `<R, U, D>` seed builders (`seed_vanilla_zz_ct`, `seed_twisted_zz_ct`, `seed_wv_pll`), `DiscoveryConfig`, `DiscoveryStats`, `run_discovery()`, and the runnable CLI.
+- `discover.py`: Full-coverage `<R, U, D, F>` seed builders (`seed_vanilla_zz_ct`, `seed_twisted_zz_ct`, and corner-first `seed_wv_pll` with `DFR=solved, FR=any, CO=0`), `DiscoveryConfig`, `DiscoveryStats`, `run_discovery()`, and the runnable CLI.
 
 ### Running the Discovery CLI
 
-Pure evolutionary run:
+Pure evolutionary run (uncapped full-set benchmark):
 
 ```bash
 PYTHONPATH=src python3 -m zz_discovery.discover \
-  --generations 10 --batch-size 6 --budget 220 \
-  --out results/m3_archive.json --report-md results/m3_report.md
+  --generations 5 --batch-size 6 \
+  --out /tmp/m4_full_discovery.json
 ```
 
 Resume from a checkpoint with LLM-guided bottleneck mutations (falls back cleanly to evolutionary operators if the endpoint is unavailable or returns invalid JSON):
