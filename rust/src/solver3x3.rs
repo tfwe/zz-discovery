@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::cube::{Cube5c5e, Move};
+use crate::cube::{Cube5c5e, Move, SearchMove};
 use crate::cube3x3::{
     corner_move_delta, corner_move_dst, edge_move_delta, edge_move_dst, Cube3x3,
 };
@@ -490,8 +490,13 @@ fn hash_u128(k: u128) -> usize {
     (x ^ (x >> 31)) as usize
 }
 
+#[inline]
+fn pack_with_rot(cube: &Cube3x3, x_rot: u8) -> u128 {
+    cube.pack_u128() | (((x_rot & 3) as u128) << 100)
+}
+
 /// Compact open-addressed backward distance + first-forward-move table.
-/// Entry byte layout: bits 5..8 = dist (0..=7), bits 0..5 = forward move index (0..18 or 31 for target).
+/// Entry byte layout: bits 5..8 = dist (0..=7), bits 0..5 = forward move index (0..21 or 31 for target).
 struct BackwardTable3x3 {
     keys: Vec<u128>,
     vals: Vec<u8>,
@@ -500,7 +505,7 @@ struct BackwardTable3x3 {
 }
 
 impl BackwardTable3x3 {
-    fn build(targets: &[Cube3x3], moves: &[Move]) -> Self {
+    fn build(targets: &[Cube3x3], moves: &[SearchMove]) -> Self {
         let is_small = targets.len() <= 32;
         let max_depth = if is_small {
             BWD_MAX_DEPTH_SMALL
@@ -524,32 +529,28 @@ impl BackwardTable3x3 {
             complete_depth: 0,
         };
 
-        let mut frontier: Vec<Cube3x3> = Vec::with_capacity(targets.len().max(64));
+        let mut frontier: Vec<(Cube3x3, u8)> = Vec::with_capacity(targets.len().max(64));
         let mut len = 0usize;
         for &t in targets {
-            let k = t.pack_u128();
+            let k = pack_with_rot(&t, 0);
             if table.insert_if_absent(k, 31) {
-                frontier.push(t);
+                frontier.push((t, 0));
                 len += 1;
             }
         }
 
-        let inv_moves: Vec<(Move, u8)> = moves
-            .iter()
-            .map(|&m| (m.inverse(), m.index() as u8))
-            .collect();
-
         for d in 1..=max_depth {
-            let mut next_frontier: Vec<Cube3x3> = Vec::new();
+            let mut next_frontier: Vec<(Cube3x3, u8)> = Vec::new();
             let mut hit_cap = false;
-            'layer: for &st in &frontier {
-                for &(inv_mv, fwd_mi) in &inv_moves {
+            'layer: for &(st, x_rot) in &frontier {
+                for &sm in moves {
+                    let (inv_mv, prev_rot) = sm.backward_fixed(x_rot);
                     let prev = st.apply_move(inv_mv);
-                    let pk = prev.pack_u128();
-                    let val = ((d as u8) << 5) | fwd_mi;
+                    let pk = pack_with_rot(&prev, prev_rot);
+                    let val = ((d as u8) << 5) | (sm.index() as u8);
                     if table.insert_if_absent(pk, val) {
                         if d < max_depth {
-                            next_frontier.push(prev);
+                            next_frontier.push((prev, prev_rot));
                         }
                         len += 1;
                         if len >= max_states {
@@ -605,37 +606,47 @@ impl BackwardTable3x3 {
         }
     }
 
-    fn reconstruct_suffix(&self, mut state: Cube3x3) -> Option<Vec<Move>> {
+    fn reconstruct_suffix(&self, mut state: Cube3x3, mut x_rot: u8) -> Option<Vec<SearchMove>> {
         let mut suffix = Vec::with_capacity(self.complete_depth + 1);
         for _ in 0..=BWD_MAX_DEPTH_SMALL {
-            let (d, mi) = self.get(state.pack_u128())?;
+            let (d, mi) = self.get(pack_with_rot(&state, x_rot))?;
             if d == 0 {
-                return Some(suffix);
+                return if x_rot == 0 { Some(suffix) } else { None };
             }
-            if mi >= 18 {
+            if mi >= 21 {
                 return None;
             }
-            let mv = Move::ALL[mi as usize];
-            suffix.push(mv);
-            state = state.apply_move(mv);
+            let sm = SearchMove::ALL[mi as usize];
+            suffix.push(sm);
+            let (fixed_mv, next_rot) = sm.forward_fixed(x_rot);
+            state = state.apply_move(fixed_mv);
+            x_rot = next_rot;
         }
         None
     }
 }
 
 #[inline]
-fn move_from_face_turns(face_idx: u8, turns: u8) -> Option<Move> {
+fn move_from_face_turns(face_idx: u8, turns: u8) -> Option<SearchMove> {
+    if face_idx == 6 {
+        return match turns & 3 {
+            0 => None,
+            1 => Some(SearchMove::RWide),
+            2 => Some(SearchMove::RWide2),
+            _ => Some(SearchMove::RWidePrime),
+        };
+    }
     let base = (face_idx as usize) * 3;
     match turns & 3 {
         0 => None,
-        1 => Some(Move::ALL[base]),
-        2 => Some(Move::ALL[base + 2]),
-        _ => Some(Move::ALL[base + 1]),
+        1 => Some(SearchMove::Outer(Move::ALL[base])),
+        2 => Some(SearchMove::Outer(Move::ALL[base + 2])),
+        _ => Some(SearchMove::Outer(Move::ALL[base + 1])),
     }
 }
 
-fn simplify_moves(raw: &[Move]) -> Vec<Move> {
-    let mut stack: Vec<Move> = Vec::with_capacity(raw.len());
+fn simplify_moves(raw: &[SearchMove]) -> Vec<SearchMove> {
+    let mut stack: Vec<SearchMove> = Vec::with_capacity(raw.len());
     for &mv in raw {
         stack.push(mv);
         let mut idx = stack.len();
@@ -653,7 +664,7 @@ fn simplify_moves(raw: &[Move]) -> Vec<Move> {
                     stack.drain((idx - 2)..idx);
                     idx -= 2;
                 }
-            } else if (fa / 2) == (fb / 2) && fa > fb {
+            } else if fa < 6 && fb < 6 && (fa / 2) == (fb / 2) && fa > fb {
                 stack.swap(idx - 2, idx - 1);
                 idx -= 1;
             } else {
@@ -664,7 +675,7 @@ fn simplify_moves(raw: &[Move]) -> Vec<Move> {
     stack
 }
 
-fn format_moves(moves: &[Move]) -> String {
+fn format_moves(moves: &[SearchMove]) -> String {
     let mut out = String::new();
     for (i, mv) in moves.iter().enumerate() {
         if i > 0 {
@@ -682,8 +693,9 @@ pub struct Solver3x3 {
     pub u_corners_dist: Vec<u8>,
     pub u_edges_dist: Vec<u8>,
     bwd: BackwardTable3x3,
-    moves: Vec<Move>,
-    move_indices: Vec<usize>,
+    moves: Vec<SearchMove>,
+    move_fixed_idx: Vec<[usize; 4]>,
+    move_next_rot: Vec<[u8; 4]>,
     move_faces: Vec<u8>,
     target_set: HashSet<u128>,
     c_dst: &'static [[u8; 8]; 18],
@@ -694,17 +706,53 @@ pub struct Solver3x3 {
 
 impl Solver3x3 {
     pub fn build(targets_5c5e: &[Cube5c5e], moves: Vec<Move>) -> Self {
+        let search_moves: Vec<SearchMove> = moves.into_iter().map(SearchMove::Outer).collect();
+        Self::build_search(targets_5c5e, search_moves)
+    }
+
+    pub fn build_search(targets_5c5e: &[Cube5c5e], moves: Vec<SearchMove>) -> Self {
         let targets: Vec<Cube3x3> = targets_5c5e
             .iter()
             .copied()
             .map(Cube3x3::from_5c5e)
             .collect();
-        Self::build_from_3x3(&targets, moves)
+        Self::build_from_3x3_search(&targets, moves)
     }
 
     pub fn build_from_3x3(targets: &[Cube3x3], moves: Vec<Move>) -> Self {
-        let inv_move_indices: Vec<usize> = moves.iter().map(|m| m.inverse().index()).collect();
-        let move_indices: Vec<usize> = moves.iter().map(|m| m.index()).collect();
+        let search_moves: Vec<SearchMove> = moves.into_iter().map(SearchMove::Outer).collect();
+        Self::build_from_3x3_search(targets, search_moves)
+    }
+
+    pub fn build_from_3x3_search(targets: &[Cube3x3], moves: Vec<SearchMove>) -> Self {
+        let has_wide_r = moves.iter().any(|m| m.face_index() == 6);
+        let mut seen_inv = [false; 18];
+        for &sm in &moves {
+            if has_wide_r {
+                for rot in 0..4u8 {
+                    let (fm, _) = sm.forward_fixed(rot);
+                    seen_inv[fm.inverse().index()] = true;
+                }
+            } else {
+                let (fm, _) = sm.forward_fixed(0);
+                seen_inv[fm.inverse().index()] = true;
+            }
+        }
+        let inv_move_indices: Vec<usize> = (0..18).filter(|&i| seen_inv[i]).collect();
+
+        let mut move_fixed_idx: Vec<[usize; 4]> = Vec::with_capacity(moves.len());
+        let mut move_next_rot: Vec<[u8; 4]> = Vec::with_capacity(moves.len());
+        for &sm in &moves {
+            let mut fidx = [0usize; 4];
+            let mut nrot = [0u8; 4];
+            for rot in 0..4u8 {
+                let (fm, nr) = sm.forward_fixed(rot);
+                fidx[rot as usize] = fm.index();
+                nrot[rot as usize] = nr;
+            }
+            move_fixed_idx.push(fidx);
+            move_next_rot.push(nrot);
+        }
         let move_faces: Vec<u8> = moves.iter().map(|m| m.face_index()).collect();
 
         let mut f2l_c_seeds: Vec<([u8; 3], [u8; 3])> = Vec::with_capacity(targets.len().max(1));
@@ -754,7 +802,8 @@ impl Solver3x3 {
             u_edges_dist,
             bwd,
             moves,
-            move_indices,
+            move_fixed_idx,
+            move_next_rot,
             move_faces,
             target_set,
             c_dst: corner_move_dst(),
@@ -828,8 +877,8 @@ impl Solver3x3 {
         let mut opt_len: Option<usize> = None;
 
         // Fast path: check backward horizon table directly for short optimal solutions.
-        if let Some((d, _)) = self.bwd.get(start3.pack_u128()) {
-            if let Some(suffix) = self.bwd.reconstruct_suffix(start3) {
+        if let Some((d, _)) = self.bwd.get(pack_with_rot(&start3, 0)) {
+            if let Some(suffix) = self.bwd.reconstruct_suffix(start3, 0) {
                 let simp = simplify_moves(&suffix);
                 if self.verify_candidate(&start3, &simp) && simp.len() <= cfg.max_depth {
                     let s = format_moves(&simp);
@@ -852,7 +901,7 @@ impl Solver3x3 {
         }
 
         let mut nodes = 0usize;
-        let mut path: Vec<Move> = Vec::with_capacity(cfg.max_depth);
+        let mut path: Vec<SearchMove> = Vec::with_capacity(cfg.max_depth);
         let mut bound = opt_len.unwrap_or(h0 as usize);
         let max_depth = cfg.max_depth;
         let complete_bwd = self.bwd.complete_depth;
@@ -874,6 +923,7 @@ impl Solver3x3 {
             };
             self.dfs(
                 start_ps,
+                0,
                 bound as u8,
                 bwd_target,
                 u8::MAX,
@@ -906,12 +956,13 @@ impl Solver3x3 {
     fn dfs(
         &self,
         state: PieceState,
+        x_rot: u8,
         rem: u8,
         bwd_target: u8,
         last_face: u8,
         start3: &Cube3x3,
         cfg: &SolveConfig,
-        path: &mut Vec<Move>,
+        path: &mut Vec<SearchMove>,
         nodes: &mut usize,
         opt_len: &mut Option<usize>,
         seen: &mut HashSet<String>,
@@ -932,16 +983,16 @@ impl Solver3x3 {
 
         if rem == bwd_target {
             let cube = state.to_cube3x3();
-            let key = cube.pack_u128();
             if bwd_target == 0 {
-                if self.target_set.contains(&key) {
+                if x_rot == 0 && self.target_set.contains(&cube.pack_u128()) {
                     self.record_solution(start3, path, &[], cfg, opt_len, seen, results);
                 }
                 return;
             }
+            let key = pack_with_rot(&cube, x_rot);
             if let Some((d, _)) = self.bwd.get(key) {
                 if d <= bwd_target {
-                    if let Some(suffix) = self.bwd.reconstruct_suffix(cube) {
+                    if let Some(suffix) = self.bwd.reconstruct_suffix(cube, x_rot) {
                         self.record_solution(start3, path, &suffix, cfg, opt_len, seen, results);
                     }
                 }
@@ -955,10 +1006,11 @@ impl Solver3x3 {
             if face == last_face {
                 continue;
             }
-            if last_face < 6 && (face / 2) == (last_face / 2) && face < last_face {
+            if last_face < 6 && face < 6 && (face / 2) == (last_face / 2) && face < last_face {
                 continue;
             }
-            let mi = self.move_indices[i];
+            let mi = self.move_fixed_idx[i][x_rot as usize];
+            let next_rot = self.move_next_rot[i][x_rot as usize];
             let next = state.apply_move(mi, self.c_dst, self.c_delta, self.e_dst, self.e_delta);
             if next_rem > bwd_target && self.exceeds_bound(&next, next_rem) {
                 continue;
@@ -966,6 +1018,7 @@ impl Solver3x3 {
             path.push(self.moves[i]);
             self.dfs(
                 next,
+                next_rot,
                 next_rem,
                 bwd_target,
                 face,
@@ -993,8 +1046,8 @@ impl Solver3x3 {
     fn record_solution(
         &self,
         start3: &Cube3x3,
-        fwd: &[Move],
-        bwd: &[Move],
+        fwd: &[SearchMove],
+        bwd: &[SearchMove],
         cfg: &SolveConfig,
         opt_len: &mut Option<usize>,
         seen: &mut HashSet<String>,
@@ -1028,12 +1081,15 @@ impl Solver3x3 {
     }
 
     #[inline]
-    fn verify_candidate(&self, start3: &Cube3x3, moves: &[Move]) -> bool {
+    fn verify_candidate(&self, start3: &Cube3x3, moves: &[SearchMove]) -> bool {
         let mut cur = *start3;
-        for &mv in moves {
-            cur = cur.apply_move(mv);
+        let mut x_rot = 0u8;
+        for &sm in moves {
+            let (fm, nr) = sm.forward_fixed(x_rot);
+            cur = cur.apply_move(fm);
+            x_rot = nr;
         }
-        cur.is_f2l1_solved() && self.target_set.contains(&cur.pack_u128())
+        x_rot == 0 && cur.is_f2l1_solved() && self.target_set.contains(&cur.pack_u128())
     }
 }
 
@@ -1046,10 +1102,20 @@ pub fn solve_step_3x3(
     moves: &[Move],
     cfg: &SolveConfig,
 ) -> Vec<Vec<String>> {
+    let search_moves: Vec<SearchMove> = moves.iter().copied().map(SearchMove::Outer).collect();
+    solve_step_3x3_search(cases, targets_5c5e, &search_moves, cfg)
+}
+
+pub fn solve_step_3x3_search(
+    cases: &[CanonicalCase],
+    targets_5c5e: &[Cube5c5e],
+    moves: &[SearchMove],
+    cfg: &SolveConfig,
+) -> Vec<Vec<String>> {
     if cases.is_empty() {
         return Vec::new();
     }
-    let solver = Solver3x3::build(targets_5c5e, moves.to_vec());
+    let solver = Solver3x3::build_search(targets_5c5e, moves.to_vec());
     let num_threads = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -1192,6 +1258,59 @@ mod tests {
                 assert!(end3.is_f2l1_solved());
                 assert!(target_set.contains(&end3.to_5c5e().unwrap()));
             }
+        }
+    }
+
+    #[test]
+    fn wide_r_apply_and_solve_twisted_ttll() {
+        use crate::solver::parse_search_generators;
+
+        // Unbalanced wide r must error.
+        assert!(Cube3x3::solved().apply_alg("r U").is_err());
+        assert!(Cube5c5e::solved().apply_alg("r' R").is_err());
+
+        // Verified Trangium Twisted ZZ-CT wide-r algorithms preserve F2L-1 and EO.
+        let trangium_algs = [
+            "r U R' U' r' F R F'",
+            "r' U2 B' R2 B U2 r U' R U' R'",
+            "R U' R D R' U' R r' U2 r D' R2",
+        ];
+        for alg in trangium_algs {
+            let st3 = Cube3x3::solved().apply_alg(alg).unwrap();
+            assert!(st3.is_f2l1_solved(), "F2L-1 broken for {}", alg);
+            let st5 = Cube5c5e::solved().apply_alg(alg).unwrap();
+            assert_eq!(st3.to_5c5e().unwrap(), st5);
+        }
+
+        // Solve Trangium T3 Jb (R U' R D R' U' R r' U2 r D' R2) using <R, U, D, r>.
+        let moves = parse_search_generators(&["R".into(), "U".into(), "D".into(), "r".into()])
+            .unwrap();
+        let post_targets: Vec<Cube5c5e> = ["", "U", "U'", "U2"]
+            .iter()
+            .map(|a| Cube5c5e::solved().apply_alg(a).unwrap())
+            .collect();
+        let target_set: HashSet<Cube5c5e> = post_targets.iter().copied().collect();
+        let solver = Solver3x3::build_search(&post_targets, moves);
+        let cfg = SolveConfig {
+            top_k: 3,
+            slack: 1,
+            max_depth: 16,
+            max_nodes: 5_000_000,
+        };
+        let t3_state = Cube3x3::solved()
+            .apply_alg("R U' R D R' U' R r' U2 r D' R2")
+            .unwrap()
+            .inverse()
+            .to_5c5e()
+            .unwrap();
+        let algs = solver.solve_case(t3_state, &cfg);
+        assert!(!algs.is_empty(), "failed to solve T3 Jb with <R,U,D,r>");
+        let best_len = algs[0].split_ascii_whitespace().count();
+        assert!(best_len <= 13, "expected <= 13 HTM, got {} ({})", best_len, algs[0]);
+        for alg in &algs {
+            let end3 = Cube3x3::from_5c5e(t3_state).apply_alg(alg).unwrap();
+            assert!(end3.is_f2l1_solved(), "F2L-1 broken by {}", alg);
+            assert!(target_set.contains(&end3.to_5c5e().unwrap()));
         }
     }
 }
