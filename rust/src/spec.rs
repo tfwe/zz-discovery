@@ -25,13 +25,21 @@ fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
 
+fn default_orient_offset() -> Option<u8> {
+    Some(0)
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PieceSpec {
     pub piece: String,
     #[serde(default = "default_perm")]
     pub perm: String,
-    #[serde(default)]
-    pub orient_offset: u8,
+    #[serde(default = "default_orient_offset")]
+    pub orient_offset: Option<u8>,
     #[serde(default)]
     pub subset: Vec<String>,
 }
@@ -54,6 +62,8 @@ pub struct IntermediateStateSpec {
     pub corner_co_multiset: Option<[u8; 4]>,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub dfr_virtual_twist: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub u_cp_solved: bool,
 }
 
 pub fn corner_index(name: &str) -> Option<usize> {
@@ -97,11 +107,10 @@ impl IntermediateStateSpec {
                 return Err(format!("Invalid perm mode: {:?}", ps.perm));
             }
             if let Some(_) = corner_index(key) {
-                if ps.orient_offset >= 3 {
-                    return Err(format!(
-                        "Invalid orient_offset {} for corner {}",
-                        ps.orient_offset, key
-                    ));
+                if let Some(o) = ps.orient_offset {
+                    if o >= 3 {
+                        return Err(format!("Invalid orient_offset {} for corner {}", o, key));
+                    }
                 }
                 for target in &ps.subset {
                     if corner_index(target).is_none() {
@@ -112,11 +121,10 @@ impl IntermediateStateSpec {
                     }
                 }
             } else {
-                if ps.orient_offset >= 2 {
-                    return Err(format!(
-                        "Invalid orient_offset {} for edge {}",
-                        ps.orient_offset, key
-                    ));
+                if let Some(o) = ps.orient_offset {
+                    if o >= 2 {
+                        return Err(format!("Invalid orient_offset {} for edge {}", o, key));
+                    }
                 }
                 for target in &ps.subset {
                     if edge_index(target).is_none() {
@@ -179,14 +187,24 @@ impl IntermediateStateSpec {
                     m
                 ));
             }
+            for u_corner in ["UFR", "UFL", "UBL", "UBR"] {
+                if self.pieces[u_corner].orient_offset.is_none() {
+                    return Err(format!(
+                        "corner_co_multiset cannot be combined with orient_offset=None on U-layer corner {}",
+                        u_corner
+                    ));
+                }
+            }
             let dfr = &self.pieces["DFR"];
             if dfr.perm != "ignore" && self.dfr_virtual_twist == 0 {
-                let sum: u32 = m.iter().map(|&x| x as u32).sum();
-                if (sum + dfr.orient_offset as u32) % 3 != 0 {
-                    return Err(format!(
-                        "corner_co_multiset sum ({}) + DFR orient_offset ({}) must be 0 mod 3",
-                        sum, dfr.orient_offset
-                    ));
+                if let Some(dfr_o) = dfr.orient_offset {
+                    let sum: u32 = m.iter().map(|&x| x as u32).sum();
+                    if (sum + dfr_o as u32) % 3 != 0 {
+                        return Err(format!(
+                            "corner_co_multiset sum ({}) + DFR orient_offset ({}) must be 0 mod 3",
+                            sum, dfr_o
+                        ));
+                    }
                 }
             }
         }
@@ -202,14 +220,18 @@ impl IntermediateStateSpec {
             let ps = &self.pieces[name];
             let mut slot_mask = 0u8;
             let orient_mask;
+            let corner_orient_mask = match ps.orient_offset {
+                Some(o) => 1u8 << o,
+                None => 0b111,
+            };
             match ps.perm.as_str() {
                 "solved" => {
                     slot_mask = 1 << p;
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = corner_orient_mask;
                 }
                 "any" => {
                     slot_mask = 0b1_1111;
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = corner_orient_mask;
                 }
                 "subset" => {
                     for target in &ps.subset {
@@ -217,7 +239,7 @@ impl IntermediateStateSpec {
                             slot_mask |= 1 << idx;
                         }
                     }
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = corner_orient_mask;
                 }
                 "ignore" => {
                     slot_mask = 0b1_1111;
@@ -263,14 +285,18 @@ impl IntermediateStateSpec {
             let ps = &self.pieces[name];
             let mut slot_mask = 0u8;
             let orient_mask;
+            let edge_orient_mask = match ps.orient_offset {
+                Some(o) => 1u8 << o,
+                None => 0b11,
+            };
             match ps.perm.as_str() {
                 "solved" => {
                     slot_mask = 1 << p;
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = edge_orient_mask;
                 }
                 "any" => {
                     slot_mask = 0b1_1111;
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = edge_orient_mask;
                 }
                 "subset" => {
                     for target in &ps.subset {
@@ -278,7 +304,7 @@ impl IntermediateStateSpec {
                             slot_mask |= 1 << idx;
                         }
                     }
-                    orient_mask = 1 << ps.orient_offset;
+                    orient_mask = edge_orient_mask;
                 }
                 "ignore" => {
                     slot_mask = 0b1_1111;
@@ -313,7 +339,7 @@ impl IntermediateStateSpec {
         }
 
         let dfr_slot_co = if self.corner_co_multiset.is_some() && self.pieces["DFR"].perm != "ignore" {
-            Some(self.pieces["DFR"].orient_offset)
+            self.pieces["DFR"].orient_offset
         } else {
             None
         };
@@ -324,6 +350,7 @@ impl IntermediateStateSpec {
             corner_co_multiset: self.corner_co_multiset,
             dfr_slot_co,
             dfr_virtual_twist: self.dfr_virtual_twist,
+            u_cp_solved: self.u_cp_solved,
         })
     }
 }
@@ -343,12 +370,26 @@ pub struct CompiledSpec {
     pub dfr_slot_co: Option<u8>,
     /// Optional virtual DFR-slot twist conjugation (`0`, `1`, or `2`).
     pub dfr_virtual_twist: u8,
+    /// When true, U-layer corner permutation must be cyclic (`cp[0..4]` in `C_4`, AUF-invariant).
+    pub u_cp_solved: bool,
 }
 
 impl CompiledSpec {
     #[inline]
+    pub fn is_u_cp_cyclic(cp: &[u8; 8]) -> bool {
+        let c0 = cp[0];
+        c0 < 4
+            && cp[1] == (c0 + 1) % 4
+            && cp[2] == (c0 + 2) % 4
+            && cp[3] == (c0 + 3) % 4
+    }
+
+    #[inline]
     pub fn matches(&self, state: &Cube5c5e) -> bool {
         if !state.is_f2l_minus_1_solved() {
+            return false;
+        }
+        if self.u_cp_solved && !Self::is_u_cp_cyclic(&state.cp) {
             return false;
         }
         let eff_co: [u8; 5] = if self.dfr_virtual_twist == 0 {
@@ -412,5 +453,89 @@ pub fn matches_spec(state: &Cube5c5e, spec: &IntermediateStateSpec) -> bool {
     match spec.compile() {
         Ok(compiled) => compiled.matches(state),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_base_spec() -> IntermediateStateSpec {
+        let mut pieces = BTreeMap::new();
+        for &c in &ACTIVE_CORNERS {
+            pieces.insert(
+                c.to_string(),
+                PieceSpec {
+                    piece: c.to_string(),
+                    perm: "any".to_string(),
+                    orient_offset: Some(0),
+                    subset: vec![],
+                },
+            );
+        }
+        for &e in &ACTIVE_EDGES {
+            pieces.insert(
+                e.to_string(),
+                PieceSpec {
+                    piece: e.to_string(),
+                    perm: if e == "FR" { "solved" } else { "any" }.to_string(),
+                    orient_offset: Some(0),
+                    subset: vec![],
+                },
+            );
+        }
+        IntermediateStateSpec {
+            name: "test".to_string(),
+            pieces,
+            piece_separation: vec![],
+            step1_gens: vec!["R".into(), "U".into(), "D".into()],
+            step2_gens: vec!["R".into(), "U".into(), "D".into()],
+            allowed_pre_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
+            allowed_post_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
+            corner_co_multiset: None,
+            dfr_virtual_twist: 0,
+            u_cp_solved: false,
+        }
+    }
+
+    #[test]
+    fn piece_spec_orient_offset_serde_semantics() {
+        let omitted: PieceSpec = serde_json::from_str(r#"{"piece":"UFR"}"#).unwrap();
+        assert_eq!(omitted.orient_offset, Some(0));
+
+        let null_val: PieceSpec =
+            serde_json::from_str(r#"{"piece":"UFR","orient_offset":null}"#).unwrap();
+        assert_eq!(null_val.orient_offset, None);
+
+        for v in [0u8, 1, 2] {
+            let s = format!(r#"{{"piece":"UFR","orient_offset":{}}}"#, v);
+            let parsed: PieceSpec = serde_json::from_str(&s).unwrap();
+            assert_eq!(parsed.orient_offset, Some(v));
+        }
+    }
+
+    #[test]
+    fn u_cp_solved_serde_omits_false_and_preserves_true() {
+        let mut spec = make_base_spec();
+        let json_false = serde_json::to_string(&spec).unwrap();
+        assert!(!json_false.contains("u_cp_solved"));
+        let round_false: IntermediateStateSpec = serde_json::from_str(&json_false).unwrap();
+        assert!(!round_false.u_cp_solved);
+
+        spec.u_cp_solved = true;
+        let json_true = serde_json::to_string(&spec).unwrap();
+        assert!(json_true.contains(r#""u_cp_solved":true"#));
+        let round_true: IntermediateStateSpec = serde_json::from_str(&json_true).unwrap();
+        assert!(round_true.u_cp_solved);
+    }
+
+    #[test]
+    fn validate_rejects_corner_co_multiset_with_null_u_corner() {
+        let mut spec = make_base_spec();
+        spec.corner_co_multiset = Some([0, 0, 0, 1]);
+        spec.pieces.get_mut("DFR").unwrap().orient_offset = Some(2);
+        spec.pieces.get_mut("UFR").unwrap().orient_offset = None;
+        let err = spec.validate().unwrap_err();
+        assert!(err.contains("corner_co_multiset"));
     }
 }

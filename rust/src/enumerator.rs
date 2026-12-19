@@ -158,6 +158,9 @@ pub fn enumerate_spec(
         } else {
             for &m_idx in &s_mid_indices {
                 let g = Cube5c5e::unrank_eo(m_idx).compose(&m0_inv);
+                if spec.u_cp_solved && !crate::spec::CompiledSpec::is_u_cp_cyclic(&g.cp) {
+                    continue;
+                }
                 let mut ok = true;
                 for p in 0..5 {
                     let q = g.cp[p] as usize;
@@ -281,7 +284,7 @@ mod tests {
                 PieceSpec {
                     piece: c.to_string(),
                     perm: perm.to_string(),
-                    orient_offset: 0,
+                    orient_offset: Some(0),
                     subset: vec![],
                 },
             );
@@ -293,7 +296,7 @@ mod tests {
                 PieceSpec {
                     piece: e.to_string(),
                     perm: perm.to_string(),
-                    orient_offset: 0,
+                    orient_offset: Some(0),
                     subset: vec![],
                 },
             );
@@ -311,6 +314,7 @@ mod tests {
             allowed_post_adjust: vec!["".into(), "U".into(), "U'".into(), "U2".into()],
             corner_co_multiset: None,
             dfr_virtual_twist: 0,
+            u_cp_solved: false,
         }
     }
 
@@ -412,7 +416,7 @@ mod tests {
     #[test]
     fn enumerates_corner_co_multiset_auf_invariant() {
         let mut spec = make_spec("co_multiset", "any", "any", "any", vec![]);
-        spec.pieces.get_mut("DFR").unwrap().orient_offset = 2;
+        spec.pieces.get_mut("DFR").unwrap().orient_offset = Some(2);
         spec.corner_co_multiset = Some([0, 0, 0, 1]);
         let res = enumerate_spec(&spec, 600).unwrap();
         assert_eq!(res.step2_case_count, 360);
@@ -425,5 +429,91 @@ mod tests {
                 assert_eq!(u_co, [0, 0, 0, 1]);
             }
         }
+    }
+
+    #[test]
+    fn enumerates_partial_co_two_corners_none() {
+        let mut spec = make_spec(
+            "partial_co_2",
+            "any",
+            "any",
+            "solved",
+            vec![vec!["UFR", "UBL"], vec!["UFL", "UBR"]],
+        );
+        spec.pieces.get_mut("FR").unwrap().perm = "solved".to_string();
+        spec.pieces.get_mut("UFR").unwrap().orient_offset = None;
+        spec.pieces.get_mut("UBL").unwrap().orient_offset = None;
+        let res = enumerate_spec(&spec, 2000).unwrap();
+        let total_mid = res.s_mid_mask.iter().filter(|&&b| b).count();
+        assert_eq!(total_mid, 144);
+        let mut seen_pair_co = BTreeSet::new();
+        for (idx, &in_mid) in res.s_mid_mask.iter().enumerate() {
+            if in_mid {
+                let s = Cube5c5e::unrank_eo(idx as u32);
+                let sum_co: u32 = s.active_co().iter().map(|&x| x as u32).sum();
+                assert_eq!(sum_co % 3, 0);
+                let mut p_co = Vec::new();
+                for slot in 0..5 {
+                    if s.cp[slot] == 0 || s.cp[slot] == 2 {
+                        p_co.push((s.cp[slot], s.co[slot]));
+                    }
+                }
+                p_co.sort();
+                seen_pair_co.insert(p_co);
+            }
+        }
+        assert_eq!(seen_pair_co.len(), 3);
+        let sum_s1: u32 = res.step1_cases.iter().map(|c| c.multiplicity).sum();
+        let sum_s2: u32 = res.step2_cases.iter().map(|c| c.multiplicity).sum();
+        assert_eq!(sum_s1 as usize + total_mid, EO_STATE_COUNT);
+        // Only "" and "U2" preserve [["UFR", "UBL"], ["UFL", "UBR"]].
+        assert_eq!(sum_s2 as usize + 2, total_mid);
+        assert!((res.step2_skip_rate - (2.0 / 144.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn enumerates_cp_first_2gll_exact_116_plus_84() {
+        let mut spec = make_spec("cp_first_2gll", "any", "any", "solved", vec![]);
+        spec.u_cp_solved = true;
+        spec.step2_gens = vec!["R".into(), "U".into()];
+        for c in ["UFR", "UFL", "UBL", "UBR"] {
+            spec.pieces.get_mut(c).unwrap().orient_offset = None;
+        }
+        let res = enumerate_spec(&spec, 220).unwrap();
+        assert_eq!(res.step1_case_count, 116);
+        assert_eq!(res.step2_case_count, 84);
+        assert_eq!(res.total_cases, 200);
+        assert!(!res.pruned);
+        assert!((res.step2_skip_rate - (4.0 / 1296.0)).abs() < 1e-12);
+        let sum_s1: u32 = res.step1_cases.iter().map(|c| c.multiplicity).sum();
+        let sum_s2: u32 = res.step2_cases.iter().map(|c| c.multiplicity).sum();
+        assert_eq!(sum_s1 as usize, EO_STATE_COUNT - 1296);
+        assert_eq!(sum_s2, 1292);
+        for c in &res.step2_cases {
+            assert!(crate::spec::CompiledSpec::is_u_cp_cyclic(&c.state.cp));
+        }
+    }
+
+    #[test]
+    fn enumerates_cp_first_five_corners_free_co() {
+        let mut spec = make_spec("cp_first_5free", "any", "any", "solved", vec![]);
+        spec.u_cp_solved = true;
+        for c in ACTIVE_CORNERS {
+            spec.pieces.get_mut(c).unwrap().orient_offset = None;
+        }
+        let res = enumerate_spec(&spec, 2000).unwrap();
+        let total_mid = res.s_mid_mask.iter().filter(|&&b| b).count();
+        assert_eq!(total_mid, 3_888);
+        for (idx, &in_mid) in res.s_mid_mask.iter().enumerate() {
+            if in_mid {
+                let s = Cube5c5e::unrank_eo(idx as u32);
+                let sum_co: u32 = s.active_co().iter().map(|&x| x as u32).sum();
+                assert_eq!(sum_co % 3, 0);
+            }
+        }
+        let sum_s1: u32 = res.step1_cases.iter().map(|c| c.multiplicity).sum();
+        let sum_s2: u32 = res.step2_cases.iter().map(|c| c.multiplicity).sum();
+        assert_eq!(sum_s1 as usize + total_mid, EO_STATE_COUNT);
+        assert_eq!(sum_s2 as usize + 4, total_mid);
     }
 }
