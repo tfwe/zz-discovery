@@ -202,9 +202,13 @@ class MapElitesArchive:
             key=lambda e: (e.report.total_cost, e.report.n_algs, e.spec.name),
         )
 
-    def pareto_frontier(self) -> list[ArchiveEntry]:
+    def pareto_frontier(self, *, max_algs: int | None = None) -> list[ArchiveEntry]:
         """Return non-dominated elites over (n_algs, total_cost), sorted by n_algs asc."""
-        entries = list(self._cells.values())
+        entries = (
+            [e for e in self._cells.values() if e.report.n_algs <= max_algs]
+            if max_algs is not None
+            else list(self._cells.values())
+        )
         frontier: list[ArchiveEntry] = []
         for candidate in entries:
             dominated = False
@@ -268,7 +272,7 @@ class MapElitesArchive:
             archive._cells[cell] = entry
         return archive
 
-    def summary_markdown(self) -> str:
+    def summary_markdown(self, max_algs_filter: int | None = None) -> str:
         """Render a compact Markdown summary table plus Pareto frontier section."""
         lines = [
             "| Rank | Name | Algs | Skip | E[MCC] | Rec | J | Mutation | Gen |",
@@ -295,4 +299,24 @@ class MapElitesArchive:
                 f"{r.e_mcc_total:.2f} | {r.rec_total:.2f} | {r.total_cost:.2f} | "
                 f"{entry.mutation_op} | {entry.generation} |"
             )
+
+        if max_algs_filter is not None and any(
+            e.report.n_algs > max_algs_filter for e in all_elites
+        ):
+            lines.append("")
+            lines.append(
+                f"### Budget-Constrained Pareto Frontier (<= {max_algs_filter} algs)"
+            )
+            lines.append("")
+            lines.append("| Rank | Name | Algs | Skip | E[MCC] | Rec | J | Mutation | Gen |")
+            lines.append("| ---: | :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: |")
+            for rank, entry in enumerate(
+                self.pareto_frontier(max_algs=max_algs_filter), start=1
+            ):
+                r = entry.report
+                lines.append(
+                    f"| {rank} | {entry.spec.name} | {r.n_algs} | {r.skip_rate:.5f} | "
+                    f"{r.e_mcc_total:.2f} | {r.rec_total:.2f} | {r.total_cost:.2f} | "
+                    f"{entry.mutation_op} | {entry.generation} |"
+                )
         return "\n".join(lines)
