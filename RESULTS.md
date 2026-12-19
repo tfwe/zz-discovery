@@ -2,9 +2,11 @@
 
 ![zz-discovery editorial cover](docs/assets/hero.jpg)
 
-Across uncapped real 3×3 evaluations (100% solve coverage via the Rust IDA* solver), Milestone 7's partial-CO / CP-first search (`orient_offset: None` + `u_cp_solved`) broke below `J = 28.0`: **`cand_g7_mutate_gens_ddd2a10f`** (**200 algs**, **`J = 27.78`**, `E[MCC] = 24.23`, `Rec = 1.95`, `Skip = 0.31%`) beats Vanilla ZZ-CT (`28.23`), Twisted ZZ-CT (`28.73`), and evolved ZZ-CT (`28.05`).
+`zz-discovery` is an exact 3×3 Rust solver + MAP-Elites method-exploration testbed. Across uncapped real 3×3 evaluations (100% solve coverage via the Rust IDA* solver), Milestone 7's partial-CO / CP-first search (`orient_offset: None` + `u_cp_solved`) independently rediscovered **`cand_g7_mutate_gens_ddd2a10f`** (**LS-CP + 2GLL**, i.e., **CPLS + 2GLL / ZZ-d**, originally proposed by Baian Liu in 2009): **200 algs**, `E[MCC] = 24.23`, `Skip = 0.31%`.
 
-In the stepping-stone tier, **`cand_g8_coupled_cp_co_swap_5521c055`** (**292 algs**) frees `DFR` orientation as well—shrinking Step 1 to 38 algorithms (`8.67` MCC) and cutting total execution to **`E[MCC] = 23.64`** (`27.34` raw score before the `> 220` alg penalty).
+Under the original flat recognition model (`Rec = 1.95`), `cand_g7` scored `J = 27.78` vs. Vanilla ZZ-CT's `28.23`. That `-0.45` MCC margin is `< 1%` of a ~55-move solve (within `mcc.py`/`recognition.py` model error); after calibrating `recognition.py` with `w_cp_unoriented = 0.60` for Step 1 CP-through-CO recognition, `cand_g7` scores **`Rec = 2.55` / `J = 28.38`**, placing it in a realistic trade-off tie with Vanilla ZZ-CT (`28.23`) and Evolved ZZ-CT (`28.05`).
+
+In the stepping-stone tier, **`cand_g8_coupled_cp_co_swap_5521c055`** (**292 algs**) frees `DFR` orientation as well—shrinking Step 1 to 38 algorithms (`8.67` MCC) and cutting total execution to **`E[MCC] = 23.64`** (`27.94` calibrated raw score before the `+4.60` `> 220` alg penalty).
 
 ## Benchmark Comparison
 
@@ -12,14 +14,19 @@ In the stepping-stone tier, **`cand_g8_coupled_cp_co_swap_5521c055`** (**292 alg
 
 | Method | Algs | Skip | Step 1 MCC | Step 2 MCC | E[MCC] | Rec | Total J |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Twisted ZZ-CT** (Trangium baseline) | 197 | 0.28% | — | — | 24.73 | 2.40 | 28.73 |
-| **Vanilla ZZ-CT** (baseline) | 197 | 0.28% | — | — | 24.68 | 1.95 | 28.23 |
+| **Twisted ZZ-CT** (Trangium baseline, `<R,U,D,F>`) | 197 | 0.28% | 9.44 | 15.29 | 24.73 | 2.40 | 28.73 |
+| **Vanilla ZZ-CT** (baseline) | 197 | 0.28% | 9.53 | 15.15 | 24.68 | 1.95 | 28.23 |
 | **DFR-Slot Dual** (M6 seed) | 197 | 0.28% | 9.68 | 16.31 | 25.99 | **1.65** | 29.24 |
-| **`cand_g25`** (Evolved ZZ-CT, Pareto ≤220) | 197 | 0.28% | 9.35 | 15.15 | 24.50 | 1.95 | 28.05 |
-| **`cand_g7`** (**LS-CP + 2GLL, #1 ≤220**) | **200** | **0.31%** | 9.90 | **14.33** | **24.23** | 1.95 | **27.78** |
-| **`cand_g8`** (Twisted-DFR 2GLL, stepping stone) | 292 | 0.10% | **8.67** | 14.97 | **23.64** | 2.10 | 31.94* (27.34 raw) |
+| **`cand_g25`** (Evolved ZZ-CT, Pareto ≤220) | 197 | 0.28% | 9.35 | 15.15 | 24.50 | 1.95 | **28.05** |
+| **`cand_g7`** (LS-CP + 2GLL / CPLS) | **200** | **0.31%** | 9.90 | **14.33** | **24.23** | 2.55 *(1.95)* | 28.38 *(27.78)* |
+| **`cand_g8`** (Twisted-DFR 2GLL, stepping stone) | 292 | 0.10% | **8.67** | 14.97 | **23.64** | 2.70 *(2.10)* | 32.54* *(27.94 raw)* |
 
-*`J = E[MCC] + Rec + 1.60 look_cost + alg_penalty (>220 algs)`. `cand_g8` incurs `+4.60` `alg_penalty` at 292 algs.*
+*`J = E[MCC] + Rec + 1.60 look_cost + alg_penalty (>220 algs)`. Parenthesized `Rec`/`J` values show the uncalibrated M7 run prior to adding `w_cp_unoriented = 0.60` for Step 1 CP-through-CO recognition. `cand_g8` incurs `+4.60` `alg_penalty` at 292 algs.*
+
+### Calibration & Modeling Caveats
+
+- **Twisted vs. Vanilla ZZ-CT (`28.73` vs. `28.23`):** Milestone 1's `baselines.py` passes Invariant 1 (`19.32 < 25.22`) on hand-picked 16–18 alg proxy pools. Under the real 3×3 outer-face `<R, U, D, F>` solver, Twisted ZZ-CT beats Vanilla on Step 1 (`9.44` vs. `9.53` MCC) but loses slightly on Step 2 (`15.29` vs. `15.15` MCC; `13.94` vs. `12.50` HTM) because outer-face search lacks the wide `<r, u, f>` / `<R, U, L>` triggers used in human Twisted TTLL+ sheets and falls back to 25-move (`24.71` MCC) 2-phase solutions on the hardest cases, while Step 1 incurs `+0.45` `w_offset` for virtual DFR twisting.
+- **Prior Art & Practicality:** `cand_g7` (`116 + 84 = 200` algs) rediscovers **CPLS + 2GLL (ZZ-d)** (Baian Liu, 2009; related to **ZZ-e / ZZ-Orbit** by Kim Orbit). Treat these results as validation of the declarative solver + MAP-Elites search pipeline rather than a claim of a novel cuber-ready method.
 
 ## Intermediate Checkpoint (`S_mid`) Visual Comparison
 
@@ -40,10 +47,10 @@ Algorithms below are solved directly by `zz-solver` for the discovered specs (`c
 
 | Stage | Pre-Case (VisualCube) | Solved Algorithm (`zz-solver`) | MCC | Interactive |
 | :--- | :---: | :--- | ---: | :---: |
-| `cand_g7` (LS-CP + 2GLL) Step 1 | ![`cand_g7` (LS-CP + 2GLL) S1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | `0.00` | [3D Demo](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) |
-| `cand_g7` (LS-CP + 2GLL) Step 2 | ![`cand_g7` (LS-CP + 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | `0.00` | [3D Demo](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) |
-| `cand_g8` (Twisted-DFR 2GLL) Step 1 | ![`cand_g8` (Twisted-DFR 2GLL) S1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | `0.00` | [3D Demo](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) |
-| `cand_g8` (Twisted-DFR 2GLL) Step 2 | ![`cand_g8` (Twisted-DFR 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | `0.00` | [3D Demo](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) |
+| `cand_g7` (LS-CP + 2GLL) Step 1 | ![`cand_g7` (LS-CP + 2GLL) S1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+U+F%27+R+F+U%27+F%27+R%27) | `U2 F U F' R F U' F' R'` | `10.30` | [3D Demo](https://alg.cubing.net/?alg=U2+F+U+F%27+R+F+U%27+F%27+R%27&type=alg) |
+| `cand_g7` (LS-CP + 2GLL) Step 2 | ![`cand_g7` (LS-CP + 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R) | `R' U' R U R2 U' R U' R' U2 R2 U R' U' R` | `14.90` | [3D Demo](https://alg.cubing.net/?alg=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R&type=alg) |
+| `cand_g8` (Twisted-DFR 2GLL) Step 1 | ![`cand_g8` (Twisted-DFR 2GLL) S1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+R+U+R%27+U%27+R%27+F%27+R) | `U2 F R U R' U' R' F' R` | `9.10` | [3D Demo](https://alg.cubing.net/?alg=U2+F+R+U+R%27+U%27+R%27+F%27+R&type=alg) |
+| `cand_g8` (Twisted-DFR 2GLL) Step 2 | ![`cand_g8` (Twisted-DFR 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27) | `U2 F R U R2 F2 D' F' D F' R U' F'` | `15.27` | [3D Demo](https://alg.cubing.net/?alg=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27&type=alg) |
 
 ### Worst-Case Step 2 Bottlenecks (`cand_g7` vs. Evolved ZZ-CT TTLL)
 

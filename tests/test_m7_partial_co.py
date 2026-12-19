@@ -20,7 +20,7 @@ from zz_discovery.discover import (
 )
 from zz_discovery.evaluator import EvaluationReport
 from zz_discovery.mutator import EvolutionaryMutator, LLMBottleneckMutator
-from zz_discovery.recognition import RecognitionBreakdown
+from zz_discovery.recognition import Cube5c5e, RecognitionBreakdown, RecognitionWeights, score_recognition
 from zz_discovery.solver_bridge import (
     SolveEvaluationResult,
     SolverBridge,
@@ -298,6 +298,20 @@ class TestM7SeedCliAndSolver(unittest.TestCase):
         self.assertIsNotNone(res.report)
         assert res.report is not None
         self.assertEqual(res.report.n_algs, 200)
+
+
+    def test_cp_through_co_recognition_penalty(self) -> None:
+        w = RecognitionWeights()
+        states = [Cube5c5e.solved(), Cube5c5e.case_state_for_alg("R U R' U'")]
+        base = score_recognition(states, weights=w, cp_through_co=False)
+        penalized = score_recognition(states, weights=w, cp_through_co=True)
+        self.assertEqual(base.t_cp, 0.0)
+        self.assertAlmostEqual(penalized.t_cp, w.w_cp_unoriented, places=9)
+        self.assertAlmostEqual(
+            penalized.total_score - base.total_score,
+            w.w_cp_unoriented,
+            places=9,
+        )
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 # How the Discovered ZZ Finish Works (Speedcuber Guide)
 
-If you already solve with **ZZ** (or CFOP with edge control) and want a **2-look Last Slot + Last Layer (LSLL)** finish without learning 493 ZBLLs, this guide explains the best method our evolutionary solver discovered—in plain cubing terms.
+If you already solve with **ZZ** (or CFOP with edge control) and want to see what our evolutionary solver found in the **≤ 220-alg 2-look Last Slot + Last Layer (LSLL)** space, this guide explains the top discovered finish in plain cubing terms.
 
-> **TL;DR:** Instead of doing **ZZ-CT** (orient corners first, then deal with awkward TTLL D-moves), solve your **last F2L slot + Corner Permutation (CP)** in Step 1 (**116 algs**), then finish the whole cube with **2GLL** in Step 2 (**84 algs**). That's **200 algs total** (just 3 more than ZZ-CT), faster fingertricks, the same recognition difficulty, and a slightly higher last-layer skip rate (**1 in 324**).
+> **TL;DR & Prior Art:** Without being given CPLS as a human alg sheet, the evolutionary solver independently rediscovered **LS-CP + 2GLL**—known in the SpeedSolving community as **CPLS + 2GLL (ZZ-d)** (originally proposed by Baian Liu in 2009, with **ZZ-e / ZZ-Orbit** as its paired-F2L subset). You solve your **last F2L slot + Corner Permutation (CP)** in Step 1 (**116 algs**), then finish with **2GLL** in Step 2 (**84 algs**). That's **200 algs total** (+3 over ZZ-CT) with cleaner `<R, U>` last-layer fingertricks (`-0.45` MCC in our model, `< 1%` of a full solve) and a slightly higher LL skip rate (**1 in 324**), **at the trade-off of harder Step 1 CP-through-CO recognition**.
 
 ---
 
@@ -34,7 +34,7 @@ You start from the normal ZZ position: **EO is done** and **F2L-1 is solved** (o
 | **F2L + OCLL + PLL** (3-look) | **28** | Intuitive F2L | OCLL (7) + PLL (21) | Easiest to learn, but takes 3 looks instead of 2. |
 | **Vanilla ZZ-CT** | 197 | TSLE (104) | TTLL + PLL (93) | Nice 2-gen Step 1, but TTLL has lots of awkward `<R, U, D>` algs. |
 | **Twisted ZZ-CT** | 197 | Twisted TSLE (104) | Twisted TTLL + PLL (93) | Better TTLL algs, but you have to mentally twist `DFR` during recognition. |
-| **LS-CP + 2GLL** *(our #1 <=220)* | **200** | LS-CP (116) | **2GLL (84)** | **Only +3 algs over ZZ-CT**, way nicer `<R, U>` last layer, higher LL skip rate. |
+| **LS-CP + 2GLL** *(rediscovered CPLS / ZZ-d)* | **200** | LS-CP / CPLS (116) | **2GLL (84)** | +3 algs over ZZ-CT and cleaner `<R, U>` last layer, trading for harder Step 1 CP recognition. |
 | **Twisted-DFR 2GLL** *(bonus pro variant)* | 292 | Twisted LS-CP (**38**) | 5-Corner 2GLL (254) | Tiny 38-alg Step 1 and **1+ full MCC faster than ZZ-CT**, still 200 algs smaller than ZBLL! |
 | **F2L + ZBLL** | 493 | Intuitive F2L | ZBLL (493) | Fastest 1-look LL, huge alg count to memorize. |
 
@@ -59,10 +59,10 @@ These are real algorithms solved by our 3x3 solver—click **Watch in 3D** on an
 
 | Step | Case | Algorithm | Length | 3D Replay | What It Does |
 | :--- | :---: | :--- | ---: | :---: | :--- |
-| **LS-CP (200-alg) Step 1** | ![LS-CP (200-alg) Step 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | 21 moves | [Watch in 3D](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) | Solves last slot + U corner permutation |
-| **2GLL (200-alg) Step 2** | ![2GLL (200-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | 21 moves | [Watch in 3D](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) | Finishes the cube from solved CP |
-| **Twisted LS-CP (292-alg) Step 1** | ![Twisted LS-CP (292-alg) Step 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | 21 moves | [Watch in 3D](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) | Solves FR + places DFR (ignoring twist) + U CP |
-| **5-Corner 2GLL (292-alg) Step 2** | ![5-Corner 2GLL (292-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R) | `R2 U R U R' U' R' U' R' U R2 U' R U' R' U R U' R' U2 R` | 21 moves | [Watch in 3D](https://alg.cubing.net/?alg=R2+U+R+U+R%27+U%27+R%27+U%27+R%27+U+R2+U%27+R+U%27+R%27+U+R+U%27+R%27+U2+R&type=alg) | Untwists DFR + solves entire last layer |
+| **LS-CP (200-alg) Step 1** | ![LS-CP (200-alg) Step 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+U+F%27+R+F+U%27+F%27+R%27) | `U2 F U F' R F U' F' R'` | 9 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+U+F%27+R+F+U%27+F%27+R%27&type=alg) | Solves last slot + U corner permutation |
+| **2GLL (200-alg) Step 2** | ![2GLL (200-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R) | `R' U' R U R2 U' R U' R' U2 R2 U R' U' R` | 15 moves | [Watch in 3D](https://alg.cubing.net/?alg=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R&type=alg) | Finishes the cube from solved CP |
+| **Twisted LS-CP (292-alg) Step 1** | ![Twisted LS-CP (292-alg) Step 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+R+U+R%27+U%27+R%27+F%27+R) | `U2 F R U R' U' R' F' R` | 9 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+R+U+R%27+U%27+R%27+F%27+R&type=alg) | Solves FR + places DFR (ignoring twist) + U CP |
+| **5-Corner 2GLL (292-alg) Step 2** | ![5-Corner 2GLL (292-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27) | `U2 F R U R2 F2 D' F' D F' R U' F'` | 13 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27&type=alg) | Untwists DFR + solves entire last layer |
 
 ---
 

@@ -38,6 +38,7 @@ class StepInput:
     alg_count: int
     non_zero_offsets: int = 0
     case_states: tuple[Cube5c5e, ...] | None = None
+    cp_through_co: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class EvaluationReport:
                     "v_blind": rec.v_blind,
                     "k_min": rec.k_min,
                     "t_offset": rec.t_offset,
+                    "t_cp": rec.t_cp,
                     "total_score": rec.total_score,
                     "collision_groups": rec.collision_groups,
                 }
@@ -106,6 +108,7 @@ def evaluate_method(
             states,
             non_zero_offsets=step.non_zero_offsets,
             weights=cfg.rec_weights,
+            cp_through_co=step.cp_through_co,
         )
         rec_breakdowns_list.append(rec)
 
