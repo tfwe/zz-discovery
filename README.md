@@ -102,6 +102,18 @@ PYTHONPATH=src python3 -m zz_discovery.discover \
   --out results/m3_archive.json --report-md results/m3_report.md
 ```
 
+## Milestone 5: Real 3x3 Solver Physics & True Twisted ZZ-CT
+
+- **Full 8-corner / 12-edge 3x3 Engine (`rust/src/cube3x3.rs`):** Exact 18 HTM move tables where `D`, `L`, `F`, and `B` genuinely move D-layer and F2L-1 pieces out of and back into their home slots (enabling real `<R, U, D>` TTLL parking sequences), with `from_5c5e`, `is_f2l1_solved`, `to_5c5e`, and group-axiom unit tests.
+- **Multi-Core 3x3 Pruning-Table IDA* Solver (`rust/src/solver3x3.rs`):**
+  - 5 exact admissible pruning tables totaling **535,872 bytes (~523 KB)**: `f2l_corners_dist` (9,072), `d_edges_dist` (190,080), `e_edges_dist` (10,560), `u_corners_dist` (136,080), and `u_edges_dist` (190,080).
+  - Compact backward horizon table (meet-in-the-middle accelerator) with work-stealing `std::thread::scope` parallelism across all available CPU cores.
+  - Strict 3x3 verification: every returned algorithm is verified against `Cube3x3::from_5c5e(start).apply_alg(alg)` for `is_f2l1_solved() == true` and step target membership.
+- **Spec Extensions (`corner_co_multiset` & `dfr_virtual_twist`):**
+  - `corner_co_multiset`: optional sorted length-4 U-layer CO multiset (e.g., `(0, 0, 0, 1)`) for AUF-invariant twisted intermediate states.
+  - `dfr_virtual_twist`: optional virtual DFR-slot twist conjugation (`v * S_vanilla * v^-1`) expressing **Trangium's 2022 Twisted ZZ-CT** in exact **104 Twisted TSLE + 21 PLL + 72 Twisted TTLL = 197 algorithms**.
+- **Exact 21-PLL Seed (`seed_wv_pll`):** Enforces `DFR=solved, FR=solved, CO=0` (`509 Step 1 OLS-EO + 21 Step 2 PLL = 530` total, `1.39%` Step 2 skip rate).
+
 ## Verification
 
 ```bash

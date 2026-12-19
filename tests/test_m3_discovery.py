@@ -182,7 +182,15 @@ class TestMutators(unittest.TestCase):
                 round_trip = IntermediateStateSpec.from_dict(res.spec.to_dict())
                 self.assertEqual(round_trip, res.spec)
                 if op == "twist_corner_offset":
-                    twist_sum = sum(res.spec.pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3
+                    if res.spec.corner_co_multiset is not None:
+                        twist_sum = (
+                            sum(res.spec.corner_co_multiset)
+                            + res.spec.pieces["DFR"].orient_offset
+                        ) % 3
+                    else:
+                        twist_sum = (
+                            sum(res.spec.pieces[c].orient_offset for c in ACTIVE_CORNERS) % 3
+                        )
                     self.assertEqual(twist_sum, 0)
                 if op == "flip_edge_offset":
                     if any(res.spec.pieces[e].orient_offset == 1 for e in ("UF", "UL", "UB", "UR", "FR")):

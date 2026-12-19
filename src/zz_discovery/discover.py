@@ -47,11 +47,17 @@ def seed_vanilla_zz_ct() -> IntermediateStateSpec:
 
 
 def seed_twisted_zz_ct() -> IntermediateStateSpec:
-    """Twisted ZZ-CT state (DFR=2 CCW, LL corners=1 CW, sum=0 mod 3, <R,U,D,F>)."""
-    pieces: dict[str, PieceSpec] = {}
-    for corner in ACTIVE_CORNERS:
-        offset = 2 if corner == "DFR" else 1
-        pieces[corner] = PieceSpec(piece=corner, perm="any", orient_offset=offset)
+    """Trangium's 2022 Twisted ZZ-CT via virtual DFR-slot twist conjugate.
+
+    Expresses `v * S_vanilla * v^-1` with `dfr_virtual_twist=2`:
+    - When DFR piece is in DFR slot: all corners CO=0 (21 PLLs + 1 skip).
+    - When DFR piece is in U-layer slot u: co[DFR]=2, co[u]=1, other 3 U-slots CO=0 (72 Twisted TTLLs).
+    Total: exact 104 Twisted TSLE + 93 (21 PLL + 72 Twisted TTLL) = 197 algs.
+    """
+    pieces: dict[str, PieceSpec] = {
+        corner: PieceSpec(piece=corner, perm="any", orient_offset=0)
+        for corner in ACTIVE_CORNERS
+    }
     for edge in ACTIVE_EDGES:
         pieces[edge] = PieceSpec(
             piece=edge,
@@ -65,19 +71,24 @@ def seed_twisted_zz_ct() -> IntermediateStateSpec:
         step2_gens=_DEFAULT_GENS,
         allowed_pre_adjust=_DEFAULT_ADJUST,
         allowed_post_adjust=_DEFAULT_ADJUST,
+        dfr_virtual_twist=2,
     )
 
 
 def seed_wv_pll() -> IntermediateStateSpec:
-    """Corner-first variant seed (DFR solved, FR any, all CO=0, <R,U,D,F>, 197 algs)."""
+    """Exact 21-PLL intermediate state (DFR solved, FR solved, all CO=0, <R,U,D,F>).
+
+    Enumerates to 509 Step 1 OLS-EO + 21 Step 2 PLL = 530 algs (1.39% Step 2 skip rate).
+    """
     pieces: dict[str, PieceSpec] = {}
     for corner in ACTIVE_CORNERS:
         perm = "solved" if corner == "DFR" else "any"
         pieces[corner] = PieceSpec(piece=corner, perm=perm, orient_offset=0)
     for edge in ACTIVE_EDGES:
+        perm = "solved" if edge == "FR" else "any"
         pieces[edge] = PieceSpec(
             piece=edge,
-            perm="any",
+            perm=perm,
             orient_offset=0,
         )
     return IntermediateStateSpec(

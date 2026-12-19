@@ -117,6 +117,8 @@ class IntermediateStateSpec:
     step2_gens: tuple[str, ...] = _DEFAULT_GENS
     allowed_pre_adjust: tuple[str, ...] = _DEFAULT_ADJUST
     allowed_post_adjust: tuple[str, ...] = _DEFAULT_ADJUST
+    corner_co_multiset: tuple[int, ...] | None = None
+    dfr_virtual_twist: int = 0
 
     def __post_init__(self) -> None:
         _validate_non_empty_str(self.name, "name")
@@ -143,13 +145,42 @@ class IntermediateStateSpec:
                         f"Invalid active piece {piece_name!r} in piece_separation"
                     )
 
+        if not _is_strict_int(self.dfr_virtual_twist) or self.dfr_virtual_twist not in (0, 1, 2):
+            raise ValueError(
+                f"dfr_virtual_twist must be 0, 1, or 2, got {self.dfr_virtual_twist!r}"
+            )
+
+        if self.corner_co_multiset is not None:
+            if not isinstance(self.corner_co_multiset, tuple) or len(self.corner_co_multiset) != 4:
+                raise ValueError("corner_co_multiset must be a tuple of 4 ints or None")
+            for val in self.corner_co_multiset:
+                if not _is_strict_int(val) or val not in (0, 1, 2):
+                    raise ValueError(
+                        f"corner_co_multiset elements must be 0, 1, or 2, got {val!r}"
+                    )
+            if self.corner_co_multiset != tuple(sorted(self.corner_co_multiset)):
+                raise ValueError("corner_co_multiset must be sorted in ascending order")
+            dfr_spec = self.pieces["DFR"]
+            if dfr_spec.perm != "ignore" and self.dfr_virtual_twist == 0:
+                if (sum(self.corner_co_multiset) + dfr_spec.orient_offset) % 3 != 0:
+                    raise ValueError(
+                        "corner_co_multiset sum + DFR orient_offset must be 0 mod 3"
+                    )
+
     def non_zero_orient_offsets(self) -> int:
         """Return count of pieces with a non-zero orientation offset."""
-        return sum(1 for spec in self.pieces.values() if spec.orient_offset != 0)
+        count = sum(1 for spec in self.pieces.values() if spec.orient_offset != 0)
+        if self.dfr_virtual_twist != 0:
+            count += 1
+        if self.corner_co_multiset is not None and all(
+            self.pieces[c].orient_offset == 0 for c in ("UFR", "UFL", "UBL", "UBR")
+        ):
+            count += sum(1 for x in self.corner_co_multiset if x != 0)
+        return count
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dictionary."""
-        return {
+        payload: dict[str, Any] = {
             "name": self.name,
             "pieces": {k: v.to_dict() for k, v in self.pieces.items()},
             "piece_separation": [list(group) for group in self.piece_separation],
@@ -158,6 +189,11 @@ class IntermediateStateSpec:
             "allowed_pre_adjust": list(self.allowed_pre_adjust),
             "allowed_post_adjust": list(self.allowed_post_adjust),
         }
+        if self.corner_co_multiset is not None:
+            payload["corner_co_multiset"] = list(self.corner_co_multiset)
+        if self.dfr_virtual_twist != 0:
+            payload["dfr_virtual_twist"] = self.dfr_virtual_twist
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> IntermediateStateSpec:
@@ -180,6 +216,18 @@ class IntermediateStateSpec:
             _as_tuple_of_str(group, "piece_separation group") for group in raw_sep
         )
 
+        raw_multiset = data.get("corner_co_multiset")
+        if raw_multiset is None:
+            corner_co_multiset = None
+        elif isinstance(raw_multiset, (list, tuple)) and not isinstance(raw_multiset, (str, bytes)):
+            if not all(_is_strict_int(v) for v in raw_multiset):
+                raise ValueError("corner_co_multiset elements must be strict ints")
+            corner_co_multiset = tuple(raw_multiset)
+        else:
+            raise ValueError("corner_co_multiset must be a list/tuple of 4 ints or None")
+
+        dfr_virtual_twist = data.get("dfr_virtual_twist", 0)
+
         return cls(
             name=data["name"],
             pieces=pieces,
@@ -192,6 +240,8 @@ class IntermediateStateSpec:
             allowed_post_adjust=_as_tuple_of_str(
                 data.get("allowed_post_adjust", _DEFAULT_ADJUST), "allowed_post_adjust"
             ),
+            corner_co_multiset=corner_co_multiset,
+            dfr_virtual_twist=dfr_virtual_twist,
         )
 
 
