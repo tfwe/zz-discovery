@@ -33,8 +33,9 @@ You start from the normal ZZ position: **EO is done** and **F2L-1 is solved** (o
 | :--- | ---: | :--- | :--- | :--- |
 | **F2L + OCLL + PLL** (3-look) | **28** | Intuitive F2L | OCLL (7) + PLL (21) | Easiest to learn, but takes 3 looks instead of 2. |
 | **Vanilla ZZ-CT** | 197 | TSLE (104) | TTLL + PLL (93) | Nice 2-gen Step 1, but TTLL has lots of awkward `<R, U, D>` algs. |
-| **Twisted ZZ-CT** | 197 | Twisted TSLE (104) | Twisted TTLL + PLL (93) | Better TTLL algs, but you have to mentally twist `DFR` during recognition. |
+| **Twisted ZZ-CT (wide `r`)** | 197 | Twisted TSLE (104) | Twisted TTLL + PLL (93) | Beats Vanilla ZZ-CT on both steps once wide `r` triggers are allowed (0 fallbacks, max 15 moves), at the cost of mentally twisting `DFR`. |
 | **LS-CP + 2GLL** *(rediscovered CPLS / ZZ-d)* | **200** | LS-CP / CPLS (116) | **2GLL (84)** | +3 algs over ZZ-CT and cleaner `<R, U>` last layer, trading for harder Step 1 CP recognition. |
+| **Corner Phasing + Reduced ZBLL** *(M8 variant)* | 283 | Last Slot + Diagonal Corner Separation | No-Adjacent-Swap ZBLL | Keeps opposite corners diagonal during Last Slot—easier recognition than CPLS and cuts out all adjacent-swap ZBLLs. |
 | **Twisted-DFR 2GLL** *(bonus pro variant)* | 292 | Twisted LS-CP (**38**) | 5-Corner 2GLL (254) | Tiny 38-alg Step 1 and **1+ full MCC faster than ZZ-CT**, still 200 algs smaller than ZBLL! |
 | **F2L + ZBLL** | 493 | Intuitive F2L | ZBLL (493) | Fastest 1-look LL, huge alg count to memorize. |
 
@@ -63,6 +64,8 @@ These are real algorithms solved by our 3x3 solver—click **Watch in 3D** on an
 | **2GLL (200-alg) Step 2** | ![2GLL (200-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R) | `R' U' R U R2 U' R U' R' U2 R2 U R' U' R` | 15 moves | [Watch in 3D](https://alg.cubing.net/?alg=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R&type=alg) | Finishes the cube from solved CP |
 | **Twisted LS-CP (292-alg) Step 1** | ![Twisted LS-CP (292-alg) Step 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+R+U+R%27+U%27+R%27+F%27+R) | `U2 F R U R' U' R' F' R` | 9 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+R+U+R%27+U%27+R%27+F%27+R&type=alg) | Solves FR + places DFR (ignoring twist) + U CP |
 | **5-Corner 2GLL (292-alg) Step 2** | ![5-Corner 2GLL (292-alg) Step 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27) | `U2 F R U R2 F2 D' F' D F' R U' F'` | 13 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27&type=alg) | Untwists DFR + solves entire last layer |
+| **Twisted TTLL (wide `r`)** | ![Twisted TTLL wide r 1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=U2+F+R%27+D2+r+D%27+r%27+D2+R2+F%27+R%27) | `U2 F R' D2 r D' r' D2 R2 F' R'` | 11 moves | [Watch in 3D](https://alg.cubing.net/?alg=U2+F+R%27+D2+r+D%27+r%27+D2+R2+F%27+R%27&type=alg) | Wide-`r` Twisted TTLL trigger |
+| **Twisted TTLL (wide `r`)** | ![Twisted TTLL wide r 2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=135&case=R%27+U+F%27+r%27+F%27+r+F2+R%27+F%27+R2) | `R' U F' r' F' r F2 R' F' R2` | 10 moves | [Watch in 3D](https://alg.cubing.net/?alg=R%27+U+F%27+r%27+F%27+r+F2+R%27+F%27+R2&type=alg) | Short wide-`r` Twisted TTLL finish |
 
 ---
 

@@ -1,4 +1,4 @@
-# Discovery Results (Milestones 1–7)
+# Discovery Results (Milestones 1–8)
 
 ![zz-discovery editorial cover](docs/assets/hero.jpg)
 
@@ -15,17 +15,19 @@ In the stepping-stone tier, **`cand_g8_coupled_cp_co_swap_5521c055`** (**292 alg
 | Method | Algs | Skip | Step 1 MCC | Step 2 MCC | E[MCC] | Rec | Total J |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Twisted ZZ-CT** (Trangium baseline, `<R,U,D,F>`) | 197 | 0.28% | 9.44 | 15.29 | 24.73 | 2.40 | 28.73 |
+| **Twisted ZZ-CT (wide `r`)** (M8, `<R,U,D,F,r>`, 16M bwd) | 197 | 0.28% | 9.44 | **15.06** | **24.50** | 2.40 | 28.50 |
 | **Vanilla ZZ-CT** (baseline) | 197 | 0.28% | 9.53 | 15.15 | 24.68 | 1.95 | 28.23 |
 | **DFR-Slot Dual** (M6 seed) | 197 | 0.28% | 9.68 | 16.31 | 25.99 | **1.65** | 29.24 |
-| **`cand_g25`** (Evolved ZZ-CT, Pareto ≤220) | 197 | 0.28% | 9.35 | 15.15 | 24.50 | 1.95 | **28.05** |
+| **`cand_g17`** (Evolved ZZ-CT, M8 Pareto ≤220) | 197 | 0.28% | 9.35 | 15.12 | 24.47 | 1.95 | **28.02** |
 | **`cand_g7`** (LS-CP + 2GLL / CPLS) | **200** | **0.31%** | 9.90 | **14.33** | **24.23** | 2.55 *(1.95)* | 28.38 *(27.78)* |
+| **`cand_g5`** (Corner Phasing + Reduced ZBLL, M8) | 283 | 0.15% | 9.60 | 15.02 | 24.61 | 2.25 | 32.61* *(28.46 raw)* |
 | **`cand_g8`** (Twisted-DFR 2GLL, stepping stone) | 292 | 0.10% | **8.67** | 14.97 | **23.64** | 2.70 *(2.10)* | 32.54* *(27.94 raw)* |
 
 *`J = E[MCC] + Rec + 1.60 look_cost + alg_penalty (>220 algs)`. Parenthesized `Rec`/`J` values show the uncalibrated M7 run prior to adding `w_cp_unoriented = 0.60` for Step 1 CP-through-CO recognition. `cand_g8` incurs `+4.60` `alg_penalty` at 292 algs.*
 
 ### Calibration & Modeling Caveats
 
-- **Twisted vs. Vanilla ZZ-CT (`28.73` vs. `28.23`):** Milestone 1's `baselines.py` passes Invariant 1 (`19.32 < 25.22`) on hand-picked 16–18 alg proxy pools. Under the real 3×3 outer-face `<R, U, D, F>` solver, Twisted ZZ-CT beats Vanilla on Step 1 (`9.44` vs. `9.53` MCC) but loses slightly on Step 2 (`15.29` vs. `15.15` MCC; `13.94` vs. `12.50` HTM) because outer-face search lacks the wide `<r, u, f>` / `<R, U, L>` triggers used in human Twisted TTLL+ sheets and falls back to 25-move (`24.71` MCC) 2-phase solutions on the hardest cases, while Step 1 incurs `+0.45` `w_offset` for virtual DFR twisting.
+- **Milestone 8 Wide-`r` Flip (`24.50` vs. `24.65` E[MCC]):** Under the outer-face `<R, U, D, F>` solver, Twisted ZZ-CT had 15/93 `>18`-move fallbacks (up to 31 moves) and trailed Vanilla on Step 2 (`15.29` vs. `15.15`). Adding balanced wide `r` (`<R, U, D, F, r>`) and raising `BWD_MAX_STATES_SMALL` to `16_000_000` eliminated all fallbacks (**0/93**, max **15 moves**), flipping Twisted ZZ-CT ahead of Vanilla on **both** Step 1 (`9.44` vs. `9.53`) and Step 2 (`15.06` vs. `15.12`) for `E[MCC] = 24.50` vs. Vanilla's `24.65` (with `J = 28.50` vs. `28.20` solely due to the `+0.45` virtual DFR twist recognition penalty).
 - **Prior Art & Practicality:** `cand_g7` (`116 + 84 = 200` algs) rediscovers **CPLS + 2GLL (ZZ-d)** (Baian Liu, 2009; related to **ZZ-e / ZZ-Orbit** by Kim Orbit). Treat these results as validation of the declarative solver + MAP-Elites search pipeline rather than a claim of a novel cuber-ready method.
 
 ## Intermediate Checkpoint (`S_mid`) Visual Comparison
@@ -51,6 +53,8 @@ Algorithms below are solved directly by `zz-solver` for the discovered specs (`c
 | `cand_g7` (LS-CP + 2GLL) Step 2 | ![`cand_g7` (LS-CP + 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R) | `R' U' R U R2 U' R U' R' U2 R2 U R' U' R` | `14.90` | [3D Demo](https://alg.cubing.net/?alg=R%27+U%27+R+U+R2+U%27+R+U%27+R%27+U2+R2+U+R%27+U%27+R&type=alg) |
 | `cand_g8` (Twisted-DFR 2GLL) Step 1 | ![`cand_g8` (Twisted-DFR 2GLL) S1](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+R+U+R%27+U%27+R%27+F%27+R) | `U2 F R U R' U' R' F' R` | `9.10` | [3D Demo](https://alg.cubing.net/?alg=U2+F+R+U+R%27+U%27+R%27+F%27+R&type=alg) |
 | `cand_g8` (Twisted-DFR 2GLL) Step 2 | ![`cand_g8` (Twisted-DFR 2GLL) S2](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27) | `U2 F R U R2 F2 D' F' D F' R U' F'` | `15.27` | [3D Demo](https://alg.cubing.net/?alg=U2+F+R+U+R2+F2+D%27+F%27+D+F%27+R+U%27+F%27&type=alg) |
+| Twisted ZZ-CT (wide `r`) Step 2 | ![Twisted ZZ-CT wide r S2a](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=U2+F+R%27+D2+r+D%27+r%27+D2+R2+F%27+R%27) | `U2 F R' D2 r D' r' D2 R2 F' R'` | `13.15` | [3D Demo](https://alg.cubing.net/?alg=U2+F+R%27+D2+r+D%27+r%27+D2+R2+F%27+R%27&type=alg) |
+| Twisted ZZ-CT (wide `r`) Step 2 | ![Twisted ZZ-CT wide r S2b](https://visualcube.api.cubing.net/visualcube.php?fmt=svg&bg=t&size=140&case=R%27+U+F%27+r%27+F%27+r+F2+R%27+F%27+R2) | `R' U F' r' F' r F2 R' F' R2` | `12.46` | [3D Demo](https://alg.cubing.net/?alg=R%27+U+F%27+r%27+F%27+r+F2+R%27+F%27+R2&type=alg) |
 
 ### Worst-Case Step 2 Bottlenecks (`cand_g7` vs. Evolved ZZ-CT TTLL)
 
@@ -76,4 +80,4 @@ PYTHONPATH=src python3 -m zz_discovery.discover \
   --report-md results/run3_m7_evo.md
 ```
 
-Verification suite on `main`: **76 Python `unittest` + 36 Rust `cargo test`** passing (`./scripts/check.sh`).
+Verification suite on `main`: **80 Python `unittest` + 37 Rust `cargo test`** passing (`./scripts/check.sh`).

@@ -33,7 +33,7 @@ const BWD_MAX_DEPTH_LARGE: usize = 4;
 const BWD_MAX_STATES_SMALL: usize = if cfg!(debug_assertions) {
     600_000
 } else {
-    4_000_000
+    16_000_000
 };
 const BWD_MAX_STATES_LARGE: usize = 500_000;
 
